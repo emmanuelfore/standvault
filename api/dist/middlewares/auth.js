@@ -26,6 +26,7 @@ const authMiddleware = (req, res, next) => {
                 : null;
             req.user = {
                 userId: user.id,
+                id: user.id, // alias: login returns `id`, keep both shapes compatible
                 email: user.email,
                 role: user.role,
                 buyerId: buyerProfile?.id || null,

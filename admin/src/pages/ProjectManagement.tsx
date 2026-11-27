@@ -104,10 +104,10 @@ const ProjectManagement = () => {
               <button className="text-secondary-400 hover:text-white transition-colors">
                 <Settings size={20} />
               </button>
-              <button 
+                <button 
                 onClick={() => {
                   selectProject(project.id);
-                  navigate('/');
+                  navigate('/app');
                 }}
                 className="flex items-center gap-2 text-primary-500 font-bold hover:translate-x-1 transition-all"
               >

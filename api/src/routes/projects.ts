@@ -33,6 +33,8 @@ router.post('/', requireRole(['SYSTEM_ADMIN']), async (req, res, next) => {
       config: z.object({
         currency: z.string(),
         deposit_pct: z.number().min(0).max(100),
+        deposit_amount: z.number().min(0).optional(),
+        deposit_type: z.enum(['PERCENTAGE', 'FIXED']).optional(),
         instalments_max: z.number().int().positive(),
         interest_rate: z.number().min(0),
         penalty_rate: z.number().min(0)
@@ -61,6 +63,8 @@ router.patch('/:id/config', requireRole(['SYSTEM_ADMIN']), async (req, res, next
     const schema = z.object({
       currency: z.string().optional(),
       deposit_pct: z.number().min(0).max(100).optional(),
+      deposit_amount: z.number().min(0).optional(),
+      deposit_type: z.enum(['PERCENTAGE', 'FIXED']).optional(),
       instalments_max: z.number().int().positive().optional(),
       interest_rate: z.number().min(0).optional(),
       penalty_rate: z.number().min(0).optional()
@@ -147,7 +151,8 @@ router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requi
       last_name: z.string(),
       email: z.string().email(),
       id_number: z.string().optional(),
-      phone_number: z.string().optional()
+      phone_number: z.string().optional(),
+      allocation_date: z.string().optional()
     });
     const parsed = schema.parse(req.body);
     const buyer = await BuyerService.createBuyer(req.params.id, parsed);
@@ -197,7 +202,8 @@ router.get('/:id/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requ
       name: z.string().optional(),
       stand_number: z.string().optional(),
       start_date: z.string().optional(),
-      end_date: z.string().optional()
+      end_date: z.string().optional(),
+      allocation_type: z.string().optional()
     });
     const parsed = schema.parse(req.query);
     const payments = await LedgerService.listProjectPayments(req.params.id, parsed);
@@ -338,7 +344,15 @@ router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
 
 router.get('/:id/dashboard', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
   try {
-    const data = await ProjectService.getDashboardData(req.params.id);
+    const schema = z.object({
+      start_date: z.string().optional(),
+      end_date: z.string().optional()
+    });
+    const parsed = schema.parse(req.query);
+    const data = await ProjectService.getDashboardData(req.params.id, {
+      startDate: parsed.start_date ? new Date(parsed.start_date) : undefined,
+      endDate: parsed.end_date ? new Date(parsed.end_date) : undefined
+    });
     res.json(data);
   } catch (err) {
     next(err);

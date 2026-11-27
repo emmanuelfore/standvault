@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import BuyerList from './pages/BuyerList';
 import BuyerProfile from './pages/BuyerProfile';
@@ -7,6 +7,8 @@ import AdditionalFees from './pages/AdditionalFees';
 import PopQueue from './pages/PopQueue';
 import StandManagement from './pages/StandManagement';
 import Login from './pages/Login';
+import LandingPage from './pages/LandingPage';
+import Signup from './pages/Signup';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { RoleRoute } from './components/RoleRoute';
 import HomeRoute from './components/HomeRoute';
@@ -29,15 +31,17 @@ import ManageAnnouncements from './pages/ManageAnnouncements';
 
 function App() {
   return (
-    <Router>
+    <Router basename="/admin">
       <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/signup" element={<Signup />} />
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/set-password" element={<SetPassword />} />
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
-            <Route path="/" element={<HomeRoute />} />
+            <Route path="/app" element={<HomeRoute />} />
 
             <Route element={<RoleRoute allowedRoles={['SYSTEM_ADMIN', 'PROJECT_ADMIN']} />}>
               <Route path="/buyers" element={<BuyerList />} />
@@ -64,6 +68,7 @@ function App() {
             </Route>
           </Route>
         </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
   );

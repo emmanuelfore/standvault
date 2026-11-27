@@ -84,7 +84,8 @@ const AdditionalFees = () => {
 
   const filteredFees = useMemo(() => {
     return fees.filter((fee) => {
-      const purchaserName = `${fee.buyer.first_name} ${fee.buyer.last_name}`.toLowerCase();
+      if (!fee?.buyer) return false;
+      const purchaserName = `${fee.buyer.first_name ?? ''} ${fee.buyer.last_name ?? ''}`.toLowerCase();
       const standScope = fee.buyer.stand?.stand_number || 'All Stands';
       const standValue = standScope.toLowerCase();
       const feeDate = new Date(fee.effective_date);
@@ -123,26 +124,6 @@ const AdditionalFees = () => {
       return 'All Stands';
     }
     return fee.buyer.stand?.stand_number || 'All Stands';
-  };
-
-  const exportFeesCsv = () => {
-    const rows = [
-      ['Date', 'Purchaser', 'Stand Scope', 'Description', 'Amount'],
-      ...filteredFees.map((fee) => [
-        new Date(fee.effective_date).toLocaleDateString(),
-        `${fee.buyer.first_name} ${fee.buyer.last_name}`,
-        getStandScope(fee),
-        fee.description,
-        Number(fee.amount).toFixed(2)
-      ])
-    ];
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `fee_history_${selectedProject?.name || 'project'}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   const exportFeesExcel = () => {
@@ -412,7 +393,6 @@ const AdditionalFees = () => {
             <div className="flex items-center gap-2">
               <button onClick={exportFeesPdf} className="px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-xs font-bold">PDF</button>
               <button onClick={exportFeesExcel} className="px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-xs font-bold">Excel</button>
-              <button onClick={exportFeesCsv} className="px-3 py-2 bg-primary-600 hover:bg-primary-700 rounded-xl text-xs font-bold text-white">CSV</button>
               <div className="text-sm text-secondary-400 ml-2">{filteredFees.length} records</div>
             </div>
           </div>

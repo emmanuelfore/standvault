@@ -1,1 +1,7 @@
 node_modules
+dist/
+*.tsbuildinfo
+uploads/
+*.xlsx
+admin/vite-dev.log
+admin/vite-dev.err

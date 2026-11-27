@@ -40,6 +40,7 @@ const sync_1 = require("csv-parse/sync");
 const client_1 = require("@prisma/client");
 const supabase_1 = require("../lib/supabase");
 const schedule_services_1 = require("./schedule.services");
+const validation_utils_1 = require("../utils/validation.utils");
 const derivePaymentStatus = (standAmount, charges, payments) => {
     const totalDue = standAmount + charges;
     const outstanding = Math.max(totalDue - payments, 0);
@@ -58,18 +59,16 @@ class MigrationService {
         ]);
         const purchasersSheet = xlsx.utils.aoa_to_sheet([
             ['project_name', 'stand_number', 'first_name', 'last_name', 'email', 'phone_number', 'id_number', 'allocation_date', 'legacy_customer_code', 'total_contract_price', 'payment_plan_months', 'monthly_instalment', 'deposit_amount'],
-            ['Sunset Estate', 'A-101', 'John', 'Doe', 'john@example.com', '+263771234567', '12-345678-A-12', '2025-11-01', 'CUST-001', 13500, 12, 1000, 1500]
+            ['Sunset Estate', 'A-101', 'John', 'Doe', 'john@example.com', '+263771234567', '12-345678A12', '2025-11-01', 'CUST-001', 13500, 12, 1000, 1500]
         ]);
-        const ledgerSheet = xlsx.utils.book_new();
-        const ledgerSheetData = [
+        const ledgerWs = xlsx.utils.aoa_to_sheet([
             ['project_name', 'stand_number', 'purchaser_email', 'entry_type', 'amount', 'effective_date', 'description', 'is_verified', 'reference_number'],
             ['Sunset Estate', 'A-101', 'john@example.com', 'FEE', 12000, '2025-11-01', 'Opening contract balance', 'TRUE', 'OPEN-001'],
             ['Sunset Estate', 'A-101', 'john@example.com', 'PAYMENT', 500, '2025-12-05', 'Deposit paid', 'TRUE', 'RCPT-1001']
-        ];
-        const ledgerWs = xlsx.utils.aoa_to_sheet(ledgerSheetData);
+        ]);
         xlsx.utils.book_append_sheet(wb, standsSheet, 'stands');
         xlsx.utils.book_append_sheet(wb, purchasersSheet, 'purchasers');
-        xlsx.utils.book_append_sheet(wb, ledgerSheet, 'ledger');
+        xlsx.utils.book_append_sheet(wb, ledgerWs, 'ledger');
         return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
     }
     static parseCsv(text) {
@@ -143,9 +142,9 @@ class MigrationService {
             where: { stand: { project_id: payload.project_id } },
             include: { stand: true, user: true }
         });
-        const standRows = this.parseCsv(payload.stands_csv);
-        const purchaserRows = this.parseCsv(payload.purchasers_csv);
-        const ledgerRows = this.parseCsv(payload.ledger_csv);
+        const standRows = payload.stands || this.parseCsv(payload.stands_csv);
+        const purchaserRows = payload.purchasers || this.parseCsv(payload.purchasers_csv);
+        const ledgerRows = payload.ledger || this.parseCsv(payload.ledger_csv);
         const standNumbers = new Set();
         standRows.forEach((row, index) => {
             const parsed = {
@@ -219,8 +218,17 @@ class MigrationService {
             if (!parsed.last_name) {
                 issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'last_name', message: 'Last name is required.' });
             }
-            if (!parsed.email || !parsed.email.includes('@')) {
+            if (!parsed.email || !validation_utils_1.ValidationUtils.isValidEmail(parsed.email)) {
                 issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'email', message: 'A valid email address is required.' });
+            }
+            if (parsed.id_number && !validation_utils_1.ValidationUtils.isValidNationalId(parsed.id_number)) {
+                issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'id_number', message: 'Invalid National ID format (Expected: 12-345678A12).' });
+            }
+            if (parsed.allocation_date && Number.isNaN(new Date(parsed.allocation_date).getTime())) {
+                issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'allocation_date', message: 'Allocation date is invalid.' });
+            }
+            if (parsed.phone_number && !validation_utils_1.ValidationUtils.isValidPhoneNumber(parsed.phone_number)) {
+                issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'phone_number', message: 'Invalid Phone Number format (Expected: +2637... or 07...).' });
             }
             if (purchaserEmails.has(parsed.email)) {
                 issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'email', message: 'Duplicate purchaser email in import file.' });
@@ -532,7 +540,8 @@ class MigrationService {
                             startDate: buyer.allocation_date,
                             depositDate: buyer.allocation_date,
                             customInstalments: purchaserRow.payment_plan_months,
-                            customDepositAmount: purchaserRow.deposit_amount ? new client_1.Prisma.Decimal(purchaserRow.deposit_amount) : undefined
+                            customDepositAmount: purchaserRow.deposit_amount ? new client_1.Prisma.Decimal(purchaserRow.deposit_amount) : undefined,
+                            skipDepositEntry: true
                         });
                     }
                 }
@@ -567,6 +576,7 @@ class MigrationService {
                         description: ledgerRow.description,
                         effective_date: new Date(ledgerRow.effective_date),
                         is_verified: ledgerRow.is_verified,
+                        reference: ledgerRow.reference_number,
                         is_migrated: true,
                         created_by: userId
                     }
@@ -575,45 +585,12 @@ class MigrationService {
                 ledgerImported += 1;
             }
             for (const buyer of buyerByEmail.values()) {
-                const chargesAgg = await db_1.prisma.ledger_entries.aggregate({
-                    where: {
-                        buyer_id: buyer.id,
-                        entry_type: { in: ['FEE', 'PENALTY'] },
-                        is_verified: true
-                    },
-                    _sum: { amount: true }
-                });
-                const paymentsAgg = await db_1.prisma.ledger_entries.aggregate({
-                    where: {
-                        buyer_id: buyer.id,
-                        entry_type: 'PAYMENT',
-                        is_verified: true
-                    },
-                    _sum: { amount: true }
-                });
-                const charges = Number(chargesAgg._sum.amount || 0);
-                const payments = Number(paymentsAgg._sum.amount || 0);
-                const standAmount = Number(buyer.stand?.size_sqm || 0) * Number(buyer.stand?.price_per_sqm || 0);
-                const { paymentStatus, arrearsStatus } = derivePaymentStatus(standAmount, charges, payments);
-                await db_1.prisma.buyers.update({
-                    where: { id: buyer.id },
-                    data: {
-                        payment_status: paymentStatus,
-                        arrears_status: arrearsStatus
-                    }
-                });
+                await schedule_services_1.ScheduleService.recalculateAllocations(buyer.id);
             }
             const invitationLinks = [];
             const baseUrl = options?.inviteBaseUrl || 'http://localhost:5174/set-password';
             const inviteEmails = validation.normalized.purchasers.map((row) => row.email);
             const uniqueInviteEmails = Array.from(new Set(inviteEmails));
-            for (const email of uniqueInviteEmails) {
-                const buyer = buyerByEmail.get(email);
-                if (!buyer)
-                    continue;
-                const link = await this.createInvitationForUser(buyer.id, email, baseUrl);
-                invitationLinks.push(link);
-            }
             await db_1.prisma.migration_imports.update({
                 where: { id: importLog.id },
                 data: {
@@ -621,6 +598,28 @@ class MigrationService {
                     successful_rows: standsCreated + standsUpdated + purchasersCreated + purchasersUpdated + ledgerImported
                 }
             });
+            // Invites go out AFTER the import is recorded as SUCCESS: an email
+            // failure must never mark good data as FAILED, and one bad address
+            // must not block the rest.
+            for (const email of uniqueInviteEmails) {
+                const buyer = buyerByEmail.get(email);
+                if (!buyer)
+                    continue;
+                try {
+                    const link = await this.createInvitationForUser(buyer.id, email, baseUrl);
+                    invitationLinks.push(link);
+                }
+                catch (inviteError) {
+                    console.error(`Invite failed for ${email}:`, inviteError?.message || inviteError);
+                    invitationLinks.push({
+                        buyer_id: buyer.id,
+                        email,
+                        supabase_user_id: null,
+                        invite_sent: false,
+                        error: inviteError?.message || 'Invitation failed'
+                    });
+                }
+            }
             return {
                 import_id: importLog.id,
                 summary: validation.summary,
@@ -668,6 +667,34 @@ class MigrationService {
             invitation_links,
             missing_emails: missingEmails
         };
+    }
+    static processExcelFile(buffer) {
+        let workbook;
+        try {
+            workbook = xlsx.read(buffer, { type: 'buffer' });
+        }
+        catch {
+            throw { status: 400, message: 'Unable to read the uploaded file. Please upload a valid .xlsx workbook.' };
+        }
+        const result = {};
+        // Match sheets case-insensitively: user-edited workbooks often vary case.
+        const sheetsByLower = new Map((workbook.SheetNames || []).map((name) => [name.toLowerCase(), name]));
+        const sheetsMapping = {
+            'stands': 'stands',
+            'purchasers': 'purchasers',
+            'ledger': 'ledger'
+        };
+        for (const [sheetName, payloadKey] of Object.entries(sheetsMapping)) {
+            const actualName = sheetsByLower.get(sheetName);
+            const worksheet = actualName ? workbook.Sheets[actualName] : undefined;
+            if (worksheet) {
+                result[payloadKey] = xlsx.utils.sheet_to_json(worksheet, { defval: '' });
+            }
+        }
+        if (!result.stands && !result.purchasers && !result.ledger) {
+            throw { status: 400, message: 'No stands, purchasers, or ledger sheets found. Please use the migration template.' };
+        }
+        return result;
     }
 }
 exports.MigrationService = MigrationService;

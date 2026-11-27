@@ -9,12 +9,12 @@ const router = Router();
 router.post('/login', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const schema = z.object({
-      email: z.string().email(),
+      identifier: z.string(),
       password: z.string()
     });
     const parsed = schema.parse(req.body);
 
-    const result = await AuthService.login(parsed.email, parsed.password);
+    const result = await AuthService.login(parsed.identifier, parsed.password);
     res.json(result);
   } catch (error: any) {
     if (error instanceof z.ZodError) {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, DollarSign, Calendar, FileText, CheckCircle2, AlertCircle, Upload } from 'lucide-react';
+import { X, DollarSign, Calendar, FileText, CheckCircle2, AlertCircle, Upload, Receipt } from 'lucide-react';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
 
@@ -11,17 +11,17 @@ interface PaymentModalProps {
   onSuccess: () => void;
 }
 
-import { supabase } from '../lib/supabase';
-
 const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, buyerName, onSuccess }) => {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [description, setDescription] = useState('Manual Payment Recording');
+  const [reference, setReference] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [allocationType, setAllocationType] = useState('STAND');
+  const [paymentMethod, setPaymentMethod] = useState('BANK_TRANSFER');
   const [allocationTargetId, setAllocationTargetId] = useState('');
   const [outstandingFees, setOutstandingFees] = useState<any[]>([]);
 
@@ -57,21 +57,18 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, b
       let fileUrl: string | undefined;
 
       if (proofFile) {
-        const fileExt = proofFile.name.split('.').pop();
-        const fileName = `pops/${buyerId}/${Math.random()}.${fileExt}`;
-        const filePath = fileName;
+        // Route proof uploads through the API so size/type checks, naming,
+        // and reachable URLs stay consistent with purchaser submissions.
+        // (Browser sets the multipart boundary automatically.)
+        const formData = new FormData();
+        formData.append('file', proofFile);
 
-        const { error: uploadError } = await supabase.storage
-          .from('vault')
-          .upload(filePath, proofFile);
+        const uploadRes = await api.post('/upload', formData);
 
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('vault')
-          .getPublicUrl(filePath);
-        
-        fileUrl = publicUrl;
+        fileUrl = uploadRes.data?.url;
+        if (!fileUrl) {
+          throw new Error('Proof upload did not return a file URL.');
+        }
       }
 
       await api.post(`/buyers/${buyerId}/ledger/payments`, {
@@ -80,6 +77,8 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, b
         effective_date: new Date(date).toISOString(),
         allocation_type: allocationType,
         allocation_target_id: allocationType === 'FEE' ? allocationTargetId : undefined,
+        payment_method: paymentMethod,
+        reference,
         ...(fileUrl ? { file_url: fileUrl } : {})
       });
       
@@ -89,7 +88,9 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, b
         onClose();
         setSuccess(false);
         setAmount('');
+        setReference('');
         setProofFile(null);
+        setPaymentMethod('BANK_TRANSFER');
       }, 2000);
     } catch (err: any) {
       console.error('Payment recording failed:', err);
@@ -213,20 +214,48 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, b
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Reference / Description</label>
-                  <div className="relative group">
-                    <FileText className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
-                    <input 
-                      type="text" 
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      placeholder="e.g. Cash payment at office"
-                      className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-12 pr-4 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all text-sm"
-                      required
-                    />
-                  </div>
+              <div className="flex flex-col gap-2">
+                <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Reference Number</label>
+                <div className="relative group">
+                  <Receipt className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
+                  <input 
+                    type="text" 
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                    placeholder="e.g. TXN123456789"
+                    className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-12 pr-4 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all text-sm font-mono"
+                  />
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Description / Notes</label>
+                <div className="relative group">
+                  <FileText className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
+                  <input 
+                    type="text" 
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="e.g. Cash payment at office"
+                    className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-12 pr-4 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all text-sm"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Payment Method</label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 px-4 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all text-sm text-white"
+                  required
+                >
+                  {['CASH', 'BANK_TRANSFER', 'ZIPIT', 'BANK_DEPOSIT', 'RTGS', 'ECOCASH'].map((method) => (
+                    <option key={method} value={method}>{method.replaceAll('_', ' ')}</option>
+                  ))}
+                </select>
+              </div>
               </div>
 
               <div className="flex flex-col gap-2">
@@ -241,15 +270,24 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, buyerId, b
                     </div>
                     <div className="flex-1">
                       <p className="font-bold text-sm">{proofFile ? proofFile.name : 'Attach receipt, transfer slip, or proof document'}</p>
-                      <p className="text-xs text-secondary-500 mt-1">PDF, JPG, or PNG up to 5MB</p>
+                      <p className="text-xs text-secondary-500 mt-1">PDF, JPG, PNG, or HEIC up to 5MB</p>
                     </div>
                     <label className="px-4 py-2 bg-white/10 hover:bg-white/15 rounded-xl text-xs font-bold cursor-pointer transition-colors">
                       {proofFile ? 'Replace' : 'Upload'}
                       <input
                         type="file"
                         className="hidden"
-                        accept=".pdf,.jpg,.jpeg,.png"
-                        onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                        accept=".pdf,.jpg,.jpeg,.png,.heic,.heif"
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0] || null;
+                          if (picked && picked.size > 5 * 1024 * 1024) {
+                            setError('Proof file must be 5MB or smaller.');
+                            e.target.value = '';
+                            return;
+                          }
+                          setError('');
+                          setProofFile(picked);
+                        }}
                       />
                     </label>
                     {proofFile && (

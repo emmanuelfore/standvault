@@ -17,7 +17,7 @@ const ForgotPassword = () => {
     try {
       await api.post('/auth/forgot-password', {
         email,
-        redirectTo: `${window.location.origin}/reset-password`
+        redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}reset-password`
       });
       setSuccess(true);
     } catch (err: any) {

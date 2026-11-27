@@ -18,20 +18,23 @@ model users {
   password_hash String?
   role          UserRole
   created_at    DateTime  @default(now())
-  updated_at    DateTime  @updatedAt
+  updated_at    DateTime  @default(now()) @updatedAt
 
   admin_assignments project_admin_assignments[]
   buyer_profile     buyers?
   ledger_actions    ledger_entries[]
   audit_actions     audit_log[]
   tokens            tokens[]
+  closed_periods    reconciliation_periods[]
+  sent_notifications notifications[]
+  committed_imports migration_imports[]
 }
 
 model projects {
   id          String   @id @default(uuid())
   name        String
   created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  updated_at  DateTime @default(now()) @updatedAt
 
   configs     project_configs[]
   admins      project_admin_assignments[]
@@ -46,6 +49,8 @@ model project_configs {
   version         Int
   currency        String
   deposit_pct     Decimal
+  deposit_amount  Decimal?
+  deposit_type    String   @default("PERCENTAGE") // "PERCENTAGE" or "FIXED"
   instalments_max Int
   interest_rate   Decimal
   penalty_rate    Decimal
@@ -72,6 +77,7 @@ enum StandStatus {
   ALLOCATED
   SOLD
   RESERVED
+  HELD
 }
 
 model stands {
@@ -82,10 +88,12 @@ model stands {
   price_per_sqm    Decimal
   status           StandStatus @default(AVAILABLE)
   created_at       DateTime    @default(now())
-  updated_at       DateTime    @updatedAt
+  updated_at       DateTime    @default(now()) @updatedAt
 
   project          projects    @relation(fields: [project_id], references: [id])
   buyers           buyers[]
+
+  @@unique([project_id, stand_number])
 }
 
 enum PaymentStatus {
@@ -115,7 +123,7 @@ model buyers {
   legacy_customer_code String?
 
   created_at         DateTime @default(now())
-  updated_at         DateTime @updatedAt
+  updated_at         DateTime @default(now()) @updatedAt
 
   user               users    @relation(fields: [user_id], references: [id])
   stand              stands   @relation(fields: [stand_id], references: [id])
@@ -127,6 +135,7 @@ model buyers {
   documents          documents[]
   milestones         milestones[]
   notifications      notifications[]
+  penalties          penalty_calculations[]
 }
 
 enum ScheduleStatus {
@@ -144,6 +153,8 @@ model instalment_schedules {
 
   buyer             buyers   @relation(fields: [buyer_id], references: [id])
   periods           instalment_periods[]
+
+  @@unique([buyer_id, version])
 }
 
 enum PeriodStatus {
@@ -164,6 +175,8 @@ model instalment_periods {
   status                PeriodStatus @default(UNPAID)
 
   schedule              instalment_schedules @relation(fields: [schedule_id], references: [id])
+
+  @@index([schedule_id, due_date])
 }
 
 enum EntryType {
@@ -186,11 +199,15 @@ model ledger_entries {
   allocation_type  String?  @default("STAND")
   allocation_target_id String?
   is_migrated      Boolean  @default(false)
+  payment_method   String?
+  reference        String?
   created_at       DateTime @default(now())
 
   buyer            buyers   @relation(fields: [buyer_id], references: [id])
   creator          users?   @relation(fields: [created_by], references: [id])
   pop_submissions  pop_submissions[]
+
+  @@index([buyer_id, effective_date, entry_type])
 }
 
 enum PopStatus {
@@ -200,7 +217,7 @@ enum PopStatus {
 }
 
 model pop_submissions {
-  id               String    @id @default(uuid())
+  id               String    @id @default(dbgenerated("gen_random_uuid()::text"))
   buyer_id         String
   file_url         String
   amount           Decimal
@@ -214,12 +231,15 @@ model pop_submissions {
   notes            String?
   allocation_type  String?     @default("STAND")
   allocation_target_id String? 
+  payment_method   String?
 
   created_at       DateTime  @default(now())
-  updated_at       DateTime  @updatedAt
+  updated_at       DateTime  @default(now()) @updatedAt
 
   buyer            buyers    @relation(fields: [buyer_id], references: [id])
   ledger_entry     ledger_entries? @relation(fields: [ledger_entry_id], references: [id])
+
+  @@index([status, buyer_id])
 }
 
 model additional_charge_batches {
@@ -248,7 +268,9 @@ model penalty_calculations {
   status           PenaltyStatus @default(PENDING_REVIEW)
   reason           String?
   created_at       DateTime      @default(now())
-  updated_at       DateTime      @updatedAt
+  updated_at       DateTime      @default(now()) @updatedAt
+
+  buyer            buyers        @relation(fields: [buyer_id], references: [id], onDelete: Cascade)
 }
 
 model reconciliation_periods {
@@ -262,6 +284,7 @@ model reconciliation_periods {
   created_at       DateTime @default(now())
 
   project          projects @relation(fields: [project_id], references: [id])
+  closed_by_user   users?   @relation(fields: [closed_by], references: [id], onDelete: SetNull)
 }
 
 model documents {
@@ -270,7 +293,7 @@ model documents {
   title            String
   document_type    String
   created_at       DateTime @default(now())
-  updated_at       DateTime @updatedAt
+  updated_at       DateTime @default(now()) @updatedAt
 
   buyer            buyers   @relation(fields: [buyer_id], references: [id])
   versions         document_versions[]
@@ -321,6 +344,9 @@ model notifications {
   created_at       DateTime @default(now())
 
   buyer            buyers?  @relation(fields: [buyer_id], references: [id])
+  author           users?   @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([buyer_id, created_at])
 }
 
 model migration_imports {
@@ -332,6 +358,8 @@ model migration_imports {
   error_report_url String?
   committed_by     String
   created_at       DateTime @default(now())
+
+  committer        users    @relation(fields: [committed_by], references: [id], onDelete: Restrict)
 }
 
 enum TokenType {

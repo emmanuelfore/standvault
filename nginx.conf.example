@@ -1,4 +1,35 @@
 # Example Nginx configuration for the Housing project
+#
+# NOTE: the admin and portal frontends are built with Vite `base: '/admin/'`
+# and `base: '/portal/'`, so their assets/routers expect those subpaths.
+# Pick ONE deployment style below:
+#   A) Subdomain per app (admin.yourdomain.com, portal.yourdomain.com) -> rebuild
+#      each frontend with `base: '/'` and empty Router basename, OR
+#   B) Single domain with subpaths (yourdomain.com/admin/, /portal/) -> works
+#      with the current build output. Example server for (B) follows the
+#      subdomain examples.
+
+# ---------------------------------------------------------
+# Option B: single domain serving both frontends by subpath
+# ---------------------------------------------------------
+# server {
+#     listen 80;
+#     server_name yourdomain.com;
+#
+#     root /path/to/your/project/housing;
+#
+#     location /admin/ {
+#         alias /path/to/your/project/housing/admin/dist/;
+#         try_files $uri $uri/ /admin/index.html;
+#     }
+#     location /portal/ {
+#         alias /path/to/your/project/housing/portal/dist/;
+#         try_files $uri $uri/ /portal/index.html;
+#     }
+#     location / {
+#         proxy_pass http://localhost:3000;
+#     }
+# }
 
 # ---------------------------------------------------------
 # Admin Frontend (admin.212.90.121.97)

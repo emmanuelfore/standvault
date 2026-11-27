@@ -19,8 +19,11 @@ const PurchaserDashboard = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!user?.buyerId) {
+      setLoading(false);
+      return;
+    }
     const fetchData = async () => {
-      if (!user?.buyerId) return;
       try {
         const response = await api.get(`/buyers/${user.buyerId}/dashboard`);
         setData(response.data);
@@ -45,10 +48,22 @@ const PurchaserDashboard = () => {
   if (!data) {
     return (
       <div className="glass rounded-3xl p-10 text-center text-secondary-400">
-        We could not load your purchaser account summary right now.
+        {!user?.buyerId
+          ? 'Your account is not linked to a buyer profile yet. Please contact support.'
+          : 'We could not load your purchaser account summary right now.'}
       </div>
     );
   }
+
+  const toMoney = (value: unknown) => {
+    const num = Number(value);
+    return Number.isFinite(num)
+      ? num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : '0.00';
+  };
+  const rawProgress = Number(data.progress_pct);
+  const progressPct = Number.isFinite(rawProgress) ? Math.max(0, Math.min(100, rawProgress)) : 0;
+  const activities = Array.isArray(data.recent_activity) ? data.recent_activity : [];
 
   return (
     <div className="flex flex-col gap-10">
@@ -56,7 +71,7 @@ const PurchaserDashboard = () => {
         <div>
           <h1 className="text-4xl font-black tracking-tight">Financial Overview</h1>
           <p className="text-secondary-400 mt-2 text-lg">
-            You have paid <span className="text-primary-400 font-bold">{data.progress_pct}%</span> of your total property contract.
+            You have paid <span className="text-primary-400 font-bold">{progressPct}%</span> of your total property contract.
           </p>
         </div>
         <div
@@ -83,20 +98,20 @@ const PurchaserDashboard = () => {
               <h3 className="text-secondary-400 text-sm font-bold uppercase tracking-widest">Property Progress</h3>
               <div className="flex items-end justify-between">
                 <div className="flex flex-col">
-                  <span className="text-5xl font-black">${Number(data.total_paid).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="text-5xl font-black">${toMoney(data.total_paid)}</span>
                   <span className="text-secondary-500 font-medium mt-1">
-                    Paid out of ${Number(data.total_price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    Paid out of ${toMoney(data.total_price)}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-3xl font-black text-primary-400">{data.progress_pct}%</span>
+                  <span className="text-3xl font-black text-primary-400">{progressPct}%</span>
                 </div>
               </div>
 
               <div className="mt-4 h-6 w-full bg-secondary-900 rounded-full p-1 border border-white/5">
                 <div
                   className="h-full bg-gradient-to-r from-primary-600 to-primary-400 rounded-full progress-glow relative"
-                  style={{ width: `${data.progress_pct}%` }}
+                  style={{ width: `${progressPct}%` }}
                 ></div>
               </div>
             </div>
@@ -104,19 +119,19 @@ const PurchaserDashboard = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 pt-8 border-t border-white/10">
               <div>
                 <p className="text-[10px] text-secondary-500 font-black uppercase tracking-widest mb-1">Stand #</p>
-                <p className="font-bold text-lg italic">{data.stand_number}</p>
+                <p className="font-bold text-lg italic">{data.stand_number ?? '—'}</p>
               </div>
               <div>
                 <p className="text-[10px] text-secondary-500 font-black uppercase tracking-widest mb-1">Outstanding</p>
-                <p className="font-bold text-lg">${Number(data.outstanding).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                <p className="font-bold text-lg">${toMoney(data.outstanding)}</p>
               </div>
               <div className="col-span-2 bg-white/5 rounded-2xl p-4 flex items-center justify-between border border-white/5 ring-1 ring-white/10">
                 <div>
                   <p className="text-[10px] text-primary-400 font-black uppercase tracking-widest mb-1">Next Payment</p>
-                  <p className="font-bold">{data.next_payment_date}</p>
+                  <p className="font-bold">{data.next_payment_date ?? 'No upcoming payment'}</p>
                 </div>
                 <div className="text-right">
-                  <p className="font-black text-xl">${data.next_payment_amount}</p>
+                  <p className="font-black text-xl">${toMoney(data.next_payment_amount)}</p>
                 </div>
               </div>
             </div>
@@ -172,8 +187,25 @@ const PurchaserDashboard = () => {
           </Link>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {data.recent_activity.map((activity: any) => (
-            <div key={activity.id} className="glass p-6 rounded-3xl flex flex-col gap-4 glass-hover hover:-translate-y-1 transition-all">
+          {activities.length === 0 && (
+            <p className="text-secondary-500 text-sm">No recent activity yet.</p>
+          )}
+          {activities.map((activity: any, index: number) => {
+            const created = activity?.created_at ? new Date(activity.created_at) : null;
+            const createdLabel = created && !Number.isNaN(created.getTime()) ? created.toLocaleDateString() : '—';
+            const ref = String(activity?.id ?? `row-${index}`).substring(0, 8).toUpperCase();
+            const amount = Number(activity?.amount);
+            // Deep-link each activity to the page that owns it.
+            const target = ['FEE', 'PENALTY', 'CHARGE'].includes(activity?.entry_type)
+              ? '/account/fees'
+              : '/account/payments';
+            return (
+            <Link
+              key={String(activity?.id ?? index)}
+              to={target}
+              title="Open details"
+              className="glass p-6 rounded-3xl flex flex-col gap-4 glass-hover hover:-translate-y-1 transition-all cursor-pointer"
+            >
               <div className="flex items-start justify-between">
                 <div
                   className={cn(
@@ -188,14 +220,14 @@ const PurchaserDashboard = () => {
                   {activity.entry_type === 'PAYMENT' ? <CreditCard size={24} /> : activity.entry_type === 'CHARGE' ? <Clock size={24} /> : <TrendingUp size={24} />}
                 </div>
                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-secondary-500">
-                  {new Date(activity.created_at).toLocaleDateString()}
+                  {createdLabel}
                 </span>
               </div>
               <div>
                 <h4 className="font-bold text-lg">{activity.description}</h4>
-                <p className="text-sm text-secondary-400 mt-1">Ref #{activity.id.substring(0, 8).toUpperCase()}</p>
+                <p className="text-sm text-secondary-400 mt-1">Ref #{ref}</p>
               </div>
-              {activity.amount && (
+              {Number.isFinite(amount) && (
                 <div className="mt-2 pt-4 border-t border-white/5 flex justify-between items-baseline">
                   <span className="text-secondary-500 text-xs">Amount</span>
                   <span
@@ -204,12 +236,13 @@ const PurchaserDashboard = () => {
                       activity.entry_type === 'PAYMENT' ? 'text-green-400' : 'text-white'
                     )}
                   >
-                    {activity.entry_type === 'PAYMENT' ? '+' : '-'}${Number(activity.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {activity.entry_type === 'PAYMENT' ? '+' : '-'}${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               )}
-            </div>
-          ))}
+            </Link>
+            );
+          })}
         </div>
       </div>
     </div>

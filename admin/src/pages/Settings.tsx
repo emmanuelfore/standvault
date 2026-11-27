@@ -64,7 +64,7 @@ const Settings = () => {
 
               <div className="flex items-center gap-8">
                 <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-3xl font-black shadow-2xl shadow-primary-600/30">
-                  {user?.email[0].toUpperCase()}
+                  {(user?.email?.[0] || 'U').toUpperCase()}
                 </div>
                 <div className="flex flex-col gap-3">
                   <input type="file" id="avatar-input" className="hidden" accept="image/*" />

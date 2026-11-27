@@ -39,7 +39,7 @@ const reconciliation_services_1 = require("./reconciliation.services");
 const schedule_services_1 = require("./schedule.services");
 class LedgerService {
     static async addPayment(buyerId, data, userId) {
-        const { amount, description, effective_date, file_url } = data;
+        const { amount, description, effective_date, file_url, reference } = data;
         const buyer = await db_1.prisma.buyers.findUnique({
             where: { id: buyerId },
             include: { stand: true }
@@ -63,6 +63,8 @@ class LedgerService {
                 is_verified: !requiresApproval,
                 allocation_type: data.allocation_type || 'STAND',
                 allocation_target_id: data.allocation_target_id,
+                payment_method: data.payment_method,
+                reference,
                 ...(userId && { creator: { connect: { id: userId } } })
             }
         });
@@ -74,19 +76,22 @@ class LedgerService {
                     amount,
                     payment_date: new Date(effective_date),
                     status: 'APPROVED',
+                    payment_method: data.payment_method,
+                    reference_number: reference,
                     ledger_entry_id: entry.id
                 }
             });
         }
         if (!requiresApproval) {
-            // Evaluate milestones on verified payment
-            Promise.resolve().then(() => __importStar(require('./milestone.services'))).then(m => m.MilestoneService.evaluatePaymentMilestones(buyerId));
+            // Evaluate milestones on verified payment (log, never crash recording)
+            Promise.resolve().then(() => __importStar(require('./milestone.services'))).then(m => m.MilestoneService.evaluatePaymentMilestones(buyerId))
+                .catch(err => console.error('Milestone evaluation failed:', err));
             await schedule_services_1.ScheduleService.recalculateAllocations(buyerId);
         }
         return { entry, requires_approval: requiresApproval, warning };
     }
     static async listProjectPayments(projectId, filters) {
-        const { name, stand_number, start_date, end_date } = filters;
+        const { name, stand_number, start_date, end_date, payment_method, allocation_type } = filters;
         const where = {
             entry_type: 'PAYMENT',
             buyer: {
@@ -117,6 +122,12 @@ class LedgerService {
                 where.effective_date.gte = new Date(start_date);
             if (end_date)
                 where.effective_date.lte = new Date(end_date);
+        }
+        if (payment_method) {
+            where.payment_method = payment_method;
+        }
+        if (allocation_type) {
+            where.allocation_type = allocation_type;
         }
         return await db_1.prisma.ledger_entries.findMany({
             where,

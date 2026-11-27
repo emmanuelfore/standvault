@@ -4,7 +4,7 @@ import { ScheduleService } from './schedule.services';
 
 export class LedgerService {
   static async addPayment(buyerId: string, data: any, userId?: string) {
-    const { amount, description, effective_date, file_url } = data;
+    const { amount, description, effective_date, file_url, reference } = data;
 
     const buyer = await prisma.buyers.findUnique({
       where: { id: buyerId },
@@ -32,6 +32,8 @@ export class LedgerService {
         is_verified: !requiresApproval,
         allocation_type: data.allocation_type || 'STAND',
         allocation_target_id: data.allocation_target_id,
+        payment_method: data.payment_method,
+        reference,
         ...(userId && { creator: { connect: { id: userId } } })
       }
     });
@@ -44,14 +46,18 @@ export class LedgerService {
           amount,
           payment_date: new Date(effective_date),
           status: 'APPROVED',
+          payment_method: data.payment_method,
+          reference_number: reference,
           ledger_entry_id: entry.id
         }
       });
     }
 
     if (!requiresApproval) {
-      // Evaluate milestones on verified payment
-      import('./milestone.services').then(m => m.MilestoneService.evaluatePaymentMilestones(buyerId));
+      // Evaluate milestones on verified payment (log, never crash recording)
+      import('./milestone.services')
+        .then(m => m.MilestoneService.evaluatePaymentMilestones(buyerId))
+        .catch(err => console.error('Milestone evaluation failed:', err));
       await ScheduleService.recalculateAllocations(buyerId);
     }
 
@@ -59,7 +65,7 @@ export class LedgerService {
   }
 
   static async listProjectPayments(projectId: string, filters: any) {
-    const { name, stand_number, start_date, end_date } = filters;
+    const { name, stand_number, start_date, end_date, payment_method, allocation_type } = filters;
 
     const where: any = {
       entry_type: 'PAYMENT',
@@ -92,6 +98,14 @@ export class LedgerService {
       where.effective_date = {};
       if (start_date) where.effective_date.gte = new Date(start_date);
       if (end_date) where.effective_date.lte = new Date(end_date);
+    }
+
+    if (payment_method) {
+      where.payment_method = payment_method;
+    }
+
+    if (allocation_type) {
+      where.allocation_type = allocation_type;
     }
 
     return await prisma.ledger_entries.findMany({

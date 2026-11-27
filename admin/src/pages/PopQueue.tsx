@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import TablePagination from '../components/TablePagination';
+import { usePagination } from '../hooks/usePagination';
 import { 
   ClipboardCheck, 
   CheckCircle2, 
@@ -10,7 +12,8 @@ import {
   DollarSign,
   Download,
   Loader2,
-  Search
+  Search,
+  ExternalLink
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
@@ -27,7 +30,150 @@ interface PoPSubmission {
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   file_url: string;
   rejection_count: number;
+  payment_method?: string;
+  reference_number?: string;
 }
+
+const isPdfUrl = (url: string) => /\.pdf(?:[?#].*)?$/i.test(url);
+
+const getReachableProofUrl = (value?: string) => {
+  if (!value) return '';
+
+  const trimmed = value.trim();
+  const raw = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : (() => {
+        try {
+          const parsed = JSON.parse(trimmed);
+          return typeof parsed?.uri === 'string' && /^https?:\/\//i.test(parsed.uri) ? parsed.uri : '';
+        } catch {
+          return '';
+        }
+      })();
+
+  if (!raw) return '';
+  // Stored proof URLs embed the API host from upload time (e.g. localhost),
+  // unreachable from other devices. Rewrite /uploads/ links to the live host.
+  try {
+    const parsed = new URL(raw);
+    if (parsed.pathname.startsWith('/uploads/')) {
+      const base = new URL(import.meta.env.VITE_API_URL || 'http://localhost:3000');
+      if (parsed.origin !== base.origin) return `${base.origin}${parsed.pathname}${parsed.search}`;
+    }
+    return raw;
+  } catch {
+    return raw;
+  }
+};
+
+const isLocalDeviceProof = (value?: string) => {
+  if (!value) return false;
+
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed?.uri === 'string' && parsed.uri.startsWith('file://');
+  } catch {
+    return value.startsWith('file://');
+  }
+};
+
+const validateProofBeforeApproval = async (value?: string) => {
+  const proofUrl = getReachableProofUrl(value);
+  if (!proofUrl) {
+    return 'Proof file is not available. Ask the purchaser to re-upload it from the updated mobile app.';
+  }
+
+  try {
+    const response = await fetch(proofUrl);
+    const contentType = response.headers.get('content-type') || '';
+
+    if (response.ok && (contentType.startsWith('image/') || contentType.includes('application/pdf'))) {
+      return '';
+    }
+
+    const body = await response.text().catch(() => '');
+    if (body.includes('"uri":"file://') || body.includes('"uri": "file://')) {
+      return 'This proof was not uploaded correctly. Ask the purchaser to re-upload it from the updated mobile app before approving.';
+    }
+
+    return 'Proof file is not a valid image or PDF. Ask the purchaser to re-upload it.';
+  } catch {
+    return 'Unable to verify the proof file. Ask the purchaser to re-upload it.';
+  }
+};
+
+const ProofPreview = ({ url }: { url?: string }) => {
+  const [imageFailed, setImageFailed] = useState(false);
+  const proofUrl = getReachableProofUrl(url);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [url]);
+
+  if (!proofUrl) {
+    if (isLocalDeviceProof(url)) {
+      return (
+        <div className="flex min-h-[300px] flex-col items-center justify-center gap-4 p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-300">
+            <FileText size={26} />
+          </div>
+          <div>
+            <p className="font-bold text-white">Proof was not uploaded</p>
+            <p className="text-sm text-secondary-500 mt-1">
+              This submission saved a phone-only file path. Ask the purchaser to re-upload the proof from the updated app.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="p-12 text-secondary-500 text-sm font-bold">No Image Attached</div>
+    );
+  }
+
+  if (isPdfUrl(proofUrl)) {
+    return (
+      <iframe
+        src={proofUrl}
+        title="Proof of Payment"
+        className="h-[420px] w-full border-0 bg-white"
+      />
+    );
+  }
+
+  if (imageFailed) {
+    return (
+      <div className="flex min-h-[300px] flex-col items-center justify-center gap-4 p-8 text-center">
+        <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-secondary-400">
+          <FileText size={26} />
+        </div>
+        <div>
+          <p className="font-bold text-white">Preview unavailable</p>
+          <p className="text-sm text-secondary-500 mt-1">Open the proof in a new tab to view or download it.</p>
+        </div>
+        <a
+          href={proofUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold transition-colors"
+        >
+          <ExternalLink size={14} />
+          Open Proof
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={proofUrl}
+      alt="Proof of Payment"
+      className="max-h-[420px] max-w-full object-contain"
+      onError={() => setImageFailed(true)}
+    />
+  );
+};
 
 const PopQueue = () => {
   const navigate = useNavigate();
@@ -36,27 +182,33 @@ const PopQueue = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSubmission, setSelectedSubmission] = useState<PoPSubmission | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  const [viewingFile, setViewingFile] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingAction, setProcessingAction] = useState<'approve' | 'approve-open' | 'reject' | null>(null);
   const { selectedProject } = useProject();
-  const previewSubmission = viewingFile ? selectedSubmission : null;
+  const isProcessing = processingAction !== null;
 
   const fetchQueue = async () => {
     if (!selectedProject) return;
     setLoading(true);
     try {
       const response = await api.get(`/projects/${selectedProject.id}/pop/queue`);
-      const mapped = response.data.map((s: any) => ({
-        id: s.id,
-        buyer_id: s.buyer.id,
-        buyer_name: `${s.buyer.first_name} ${s.buyer.last_name}`,
-        stand_number: s.buyer.stand.stand_number,
-        amount: Number(s.amount),
-        date_submitted: new Date(s.created_at).toLocaleString(),
-        status: s.status,
-        file_url: s.file_url,
-        rejection_count: s.rejection_count || 0
-      }));
+      const list = Array.isArray(response.data) ? response.data : [];
+      const mapped = list.filter((s: any) => s?.buyer).map((s: any) => {
+        const created = s.created_at ? new Date(s.created_at) : null;
+        const amount = Number(s.amount);
+        return {
+          id: s.id,
+          buyer_id: s.buyer.id,
+          buyer_name: `${s.buyer.first_name ?? ''} ${s.buyer.last_name ?? ''}`.trim() || 'Unknown buyer',
+          stand_number: s.buyer.stand?.stand_number ?? '—',
+          amount: Number.isFinite(amount) ? amount : 0,
+          date_submitted: created && !Number.isNaN(created.getTime()) ? created.toLocaleString() : '—',
+          status: s.status,
+          file_url: s.file_url,
+          rejection_count: s.rejection_count || 0,
+          payment_method: s.payment_method,
+          reference_number: s.reference_number
+        };
+      });
       setSubmissions(mapped);
     } catch (err) {
       console.error('Failed to fetch PoP queue', err);
@@ -72,40 +224,83 @@ const PopQueue = () => {
     );
   }, [submissions, searchTerm]);
 
+  const {
+    currentPage,
+    pageSize,
+    paginatedItems: paginatedSubmissions,
+    rangeEnd,
+    rangeStart,
+    totalItems,
+    totalPages,
+    setCurrentPage,
+    setPageSize,
+  } = usePagination(filteredSubmissions, 8);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, setCurrentPage]);
+
   useEffect(() => {
     fetchQueue();
   }, [selectedProject]);
 
+  useEffect(() => {
+    if (loading) return;
+
+    if (filteredSubmissions.length === 0) {
+      if (selectedSubmission) {
+        setSelectedSubmission(null);
+        setRejectReason('');
+      }
+      return;
+    }
+
+    const selectedIsVisible = selectedSubmission
+      ? filteredSubmissions.some((submission) => submission.id === selectedSubmission.id)
+      : false;
+
+    if (!selectedIsVisible) {
+      setSelectedSubmission(filteredSubmissions[0]);
+      setRejectReason('');
+    }
+  }, [filteredSubmissions, loading, selectedSubmission?.id]);
+
   const handleApprove = async (submission: PoPSubmission, openStatement = false) => {
-    setIsProcessing(true);
+    setProcessingAction(openStatement ? 'approve-open' : 'approve');
     try {
+      const proofError = await validateProofBeforeApproval(submission.file_url);
+      if (proofError) {
+        alert(proofError);
+        return;
+      }
+
       await api.post(`/pop/${submission.id}/approve`);
       setSubmissions(prev => prev.filter(s => s.id !== submission.id));
       setSelectedSubmission(null);
       if (openStatement) {
         navigate(`/buyers/${submission.buyer_id}?tab=ledger`);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to approve PoP', err);
-      alert('Failed to approve PoP');
+      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to approve PoP');
     } finally {
-      setIsProcessing(false);
+      setProcessingAction(null);
     }
   };
 
   const handleReject = async (id: string) => {
     if (!rejectReason) return;
-    setIsProcessing(true);
+    setProcessingAction('reject');
     try {
       await api.post(`/pop/${id}/reject`, { reason: rejectReason });
       setSubmissions(prev => prev.filter(s => s.id !== id));
       setSelectedSubmission(null);
       setRejectReason('');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to reject PoP', err);
-      alert('Failed to reject PoP');
+      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to reject PoP');
     } finally {
-      setIsProcessing(false);
+      setProcessingAction(null);
     }
   };
 
@@ -156,10 +351,15 @@ const PopQueue = () => {
               <h3 className="text-xl font-bold">No matches found</h3>
               <p className="text-secondary-500">Try adjusting your search criteria.</p>
             </div>
-          ) : filteredSubmissions.map((sub) => (
+          ) : (
+            <>
+              {paginatedSubmissions.map((sub) => (
             <div 
               key={sub.id} 
-              onClick={() => setSelectedSubmission(sub)}
+              onClick={() => {
+                setSelectedSubmission(sub);
+                setRejectReason('');
+              }}
               className={cn(
                 "glass p-5 rounded-2xl flex items-center justify-between cursor-pointer border transition-all",
                 selectedSubmission?.id === sub.id ? "bg-white/10 border-primary-500/50 shadow-lg shadow-primary-600/10" : "bg-white/5 border-white/5 hover:bg-white/10"
@@ -187,7 +387,19 @@ const PopQueue = () => {
                 <p className="text-xs text-secondary-400 mt-0.5">{sub.date_submitted.split(' ')[1]}</p>
               </div>
             </div>
-          ))}
+              ))}
+              <TablePagination
+                currentPage={currentPage}
+                pageSize={pageSize}
+                totalItems={totalItems}
+                totalPages={totalPages}
+                rangeStart={rangeStart}
+                rangeEnd={rangeEnd}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={setPageSize}
+              />
+            </>
+          )}
         </div>
 
         {/* Action Panel */}
@@ -200,15 +412,29 @@ const PopQueue = () => {
                     Awaiting Review
                   </span>
                   <div className="flex gap-2">
-                    <button 
-                      onClick={() => setViewingFile(true)}
-                      className="p-2 text-secondary-400 hover:text-white bg-white/5 rounded-lg border border-white/10"
-                    >
-                      <Eye size={18} />
-                    </button>
-                    <button className="p-2 text-secondary-400 hover:text-white bg-white/5 rounded-lg border border-white/10">
-                      <Download size={18} />
-                    </button>
+                    {getReachableProofUrl(selectedSubmission.file_url) ? (
+                      <a 
+                        href={getReachableProofUrl(selectedSubmission.file_url)} 
+                        download
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center gap-2 px-3 py-2 text-secondary-200 hover:text-white bg-white/5 rounded-lg border border-white/10 text-xs font-bold transition-colors hover:bg-white/10"
+                        title="Download Proof"
+                      >
+                        <Download size={16} />
+                        Download
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center justify-center gap-2 px-3 py-2 text-secondary-600 bg-white/5 rounded-lg border border-white/10 text-xs font-bold cursor-not-allowed"
+                        title="Proof file is not available"
+                      >
+                        <Download size={16} />
+                        Download
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -237,6 +463,22 @@ const PopQueue = () => {
                       </div>
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-6">
+                    <div className="flex flex-col gap-1">
+                      <p className="text-xs text-secondary-500 font-bold uppercase tracking-widest">Payment Method</p>
+                      <h4 className="text-sm font-bold text-white">{selectedSubmission.payment_method || 'Not Specified'}</h4>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <p className="text-xs text-secondary-500 font-bold uppercase tracking-widest">Reference No.</p>
+                      <h4 className="text-sm font-bold text-white">{selectedSubmission.reference_number || 'N/A'}</h4>
+                    </div>
+                  </div>
+
+                  {/* Auto-Preview Image */}
+                  <div className="mt-4 min-h-[320px] border border-white/10 rounded-xl overflow-hidden bg-black/20 flex items-center justify-center">
+                    <ProofPreview url={selectedSubmission.file_url} />
+                  </div>
                 </div>
               </div>
 
@@ -258,7 +500,7 @@ const PopQueue = () => {
                     disabled={!rejectReason || isProcessing}
                     className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-red-500/10 text-red-400 border border-red-500/20 font-black tracking-widest uppercase text-xs hover:bg-red-500 hover:text-white transition-all disabled:opacity-30 disabled:hover:bg-red-500/10 disabled:hover:text-red-400"
                   >
-                    {isProcessing ? <Loader2 size={18} className="animate-spin" /> : <XCircle size={18} />}
+                    {processingAction === 'reject' ? <Loader2 size={18} className="animate-spin" /> : <XCircle size={18} />}
                     Reject submission
                   </button>
                   <button 
@@ -266,7 +508,7 @@ const PopQueue = () => {
                     disabled={isProcessing}
                     className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-green-500 text-white font-black tracking-widest uppercase text-xs hover:bg-green-600 shadow-lg shadow-green-500/20 transition-all disabled:opacity-50"
                   >
-                    {isProcessing ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
+                    {processingAction === 'approve' ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
                     Approve & Verify
                   </button>
                 </div>
@@ -283,7 +525,7 @@ const PopQueue = () => {
                     disabled={isProcessing}
                     className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-primary-600 text-white font-bold text-xs hover:bg-primary-700 transition-all disabled:opacity-50"
                   >
-                    {isProcessing ? <Loader2 size={14} className="animate-spin" /> : null}
+                    {processingAction === 'approve-open' ? <Loader2 size={14} className="animate-spin" /> : null}
                     Approve & Open Statement
                   </button>
                 </div>
@@ -300,48 +542,7 @@ const PopQueue = () => {
         </div>
       </div>
 
-      {/* File Viewer Modal Mock */}
-      {previewSubmission && (
-        <div className="fixed inset-0 bg-secondary-950/80 backdrop-blur-md z-50 flex items-center justify-center p-8">
-          <div className="w-full max-w-4xl h-full bg-secondary-900 rounded-3xl border border-white/10 flex flex-col overflow-hidden">
-            <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/5">
-              <h3 className="font-bold flex items-center gap-2"><FileText size={18} /> Proof Of Payment Preview</h3>
-              <button 
-                onClick={() => setViewingFile(false)}
-                className="p-2 hover:bg-white/10 rounded-xl transition-colors"
-              >
-                <XCircle size={24} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto p-4 flex flex-col items-center justify-center relative gap-4">
-              {previewSubmission.file_url ? (
-                <>
-                  <a 
-                    href={previewSubmission.file_url} 
-                    target="_blank" 
-                    rel="noopener noreferrer"
-                    className="text-xs text-secondary-400 hover:text-white underline mb-2"
-                  >
-                    Open Image in New Tab
-                  </a>
-                  <img 
-                    src={previewSubmission.file_url} 
-                    alt="Proof of Payment" 
-                    className="max-w-full max-h-[70vh] object-contain rounded-xl shadow-2xl bg-black/20"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = 'https://placehold.co/600x400/png?text=Image+Load+Error';
-                    }}
-                  />
-                </>
-              ) : (
-                <div className="text-secondary-500 font-bold p-12 bg-white/5 rounded-3xl">
-                  No image was attached to this submission.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Removed File Viewer Modal Mock */}
     </div>
   );
 };

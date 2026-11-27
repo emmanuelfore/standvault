@@ -60,7 +60,8 @@ export const Layout = () => {
       const fetchUnread = async () => {
         try {
           const res = await api.get('/notifications/mine');
-          const unread = res.data.filter((n: any) => !n.is_read).length;
+          const list = Array.isArray(res.data) ? res.data : [];
+          const unread = list.filter((n: any) => !n.is_read).length;
           setUnreadCount(unread);
         } catch (err) {
           console.error('Failed to fetch unread count', err);
@@ -68,14 +69,19 @@ export const Layout = () => {
       };
       fetchUnread();
       const interval = setInterval(fetchUnread, 60000); // Check every minute
-      return () => clearInterval(interval);
+      // Refresh the badge immediately when notifications are read elsewhere.
+      window.addEventListener('notifications:read', fetchUnread);
+      return () => {
+        clearInterval(interval);
+        window.removeEventListener('notifications:read', fetchUnread);
+      };
     }
   }, [user]);
 
   const isBuyer = user?.role === 'BUYER';
 
   const adminMenuItems: SidebarItem[] = [
-    { icon: LayoutDashboard, label: 'Dashboard', href: '/' },
+    { icon: LayoutDashboard, label: 'Dashboard', href: '/app' },
     { icon: Users, label: 'Purchases & Allocations', href: '/buyers' },
     { icon: KeyRound, label: 'Buyer Accounts', href: '/buyer-accounts' },
     { icon: CreditCard, label: 'Payments', href: '/payments' },
@@ -88,7 +94,7 @@ export const Layout = () => {
   ];
 
   const buyerMenuItems: SidebarItem[] = [
-    { icon: Home, label: 'Dashboard', href: '/' },
+    { icon: Home, label: 'Dashboard', href: '/app' },
     { icon: History, label: 'Payments', href: '/account/payments' },
     { icon: Calendar, label: 'Payment Plan', href: '/account/payment-plan' },
     { icon: Zap, label: 'Additional Fees', href: '/account/fees' },
@@ -104,7 +110,14 @@ export const Layout = () => {
     navigate('/login');
   };
 
-  const getInitials = (email: string) => email.substring(0, 2).toUpperCase();
+  const getInitials = (email: string) => (email || '').substring(0, 2).toUpperCase() || 'U';
+
+  // Strip router basename (/admin) so active-link checks work both in
+  // dev (served at /) and production (served under /admin/).
+  const normalizedPath = location.pathname.replace(/^\/admin/, '') || '/';
+  const isLinkActive = (href: string) =>
+    normalizedPath === href || (href !== '/app' && normalizedPath.startsWith(href));
+  const logoUrl = `${import.meta.env.BASE_URL}logo.png`;
 
   const headerTitle = isBuyer ? 'Purchaser Account' : 'Project Operations';
   const headerSubtitle = isBuyer
@@ -115,9 +128,7 @@ export const Layout = () => {
     <div className="flex min-h-screen bg-secondary-950 text-secondary-50">
       <aside className="w-64 border-r border-white/10 p-6 flex flex-col gap-8 glass sticky top-0 h-screen shrink-0 print:hidden">
         <div className="flex items-center gap-3 px-2">
-          <div className="w-10 h-10 bg-primary-600 rounded-xl flex items-center justify-center shadow-lg shadow-primary-600/30">
-            <Building2 className="text-white" size={24} />
-          </div>
+          <img src={logoUrl} alt="StandVault" className="w-10 h-10 rounded-xl object-cover shadow-lg shadow-primary-600/30" />
           <div>
             <span className="text-xl font-bold bg-gradient-to-r from-white to-secondary-400 bg-clip-text text-transparent">
               StandVault
@@ -133,7 +144,7 @@ export const Layout = () => {
             <SidebarLink
               key={item.href}
               item={item}
-              active={location.pathname === item.href || (item.href !== '/' && location.pathname.startsWith(item.href))}
+              active={isLinkActive(item.href)}
             />
           ))}
         </nav>
@@ -142,7 +153,7 @@ export const Layout = () => {
           {!isBuyer && (
             <SidebarLink
               item={{ icon: Settings, label: 'Settings', href: '/settings' }}
-              active={location.pathname === '/settings'}
+              active={normalizedPath === '/settings'}
             />
           )}
           <button
@@ -160,7 +171,7 @@ export const Layout = () => {
           <div className="flex items-center gap-8 flex-1">
             {!isBuyer ? (
               <div className="relative group">
-                <button className="flex items-center gap-3 px-4 py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition-all min-w-[220px] justify-between group-hover:border-primary-500/50">
+                <button className="flex items-center gap-3 px-4 py-2.5 bg-secondary-900 hover:bg-secondary-800 border border-secondary-700 rounded-xl transition-all min-w-[220px] justify-between shadow-lg shadow-black/20 group-hover:border-primary-500/60">
                   <div className="flex items-center gap-2">
                     <Building2 size={18} className="text-primary-500" />
                     <span className="font-bold text-sm truncate max-w-[150px]">
@@ -170,7 +181,7 @@ export const Layout = () => {
                   <ChevronDown size={16} className="text-secondary-500" />
                 </button>
 
-                <div className="absolute top-full left-0 mt-2 w-72 glass border border-white/10 rounded-2xl shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-2 transform origin-top scale-95 group-hover:scale-100">
+                <div className="absolute top-full left-0 mt-2 w-72 bg-secondary-950 border border-secondary-700 rounded-2xl shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-2 transform origin-top scale-95 group-hover:scale-100">
                   <p className="text-[10px] font-black uppercase tracking-widest text-secondary-500 mb-2 px-3 pt-2">Switch Project</p>
                   <div className="flex flex-col gap-1 max-h-[300px] overflow-y-auto pr-1">
                     {projects.map((project) => (
@@ -181,7 +192,7 @@ export const Layout = () => {
                           'w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-left',
                           selectedProject?.id === project.id
                             ? 'bg-primary-600 text-white'
-                            : 'hover:bg-white/5 text-secondary-400 hover:text-white'
+                            : 'bg-secondary-900 text-secondary-300 hover:bg-secondary-800 hover:text-white'
                         )}
                       >
                         <Building2 size={16} />

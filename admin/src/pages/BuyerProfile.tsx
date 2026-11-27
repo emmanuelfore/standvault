@@ -32,6 +32,7 @@ import AddDocumentModal from '../components/AddDocumentModal';
 import TablePagination from '../components/TablePagination';
 import { usePagination } from '../hooks/usePagination';
 import SetPasswordModal from '../components/SetPasswordModal';
+import { getReachableProofUrl } from '../lib/proofUrl';
 
 const toAmount = (value: unknown) => {
   const parsed = Number(value ?? 0);
@@ -72,7 +73,10 @@ const BuyerProfile = () => {
   const [asAtDate, setAsAtDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   const fetchData = useCallback(async () => {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [buyerRes, ledgerRes, docsRes, scheduleRes] = await Promise.all([
@@ -315,7 +319,7 @@ const BuyerProfile = () => {
         return sum;
     }, 0);
   
-  const totalPrice = Number(buyer.stand.size_sqm) * Number(buyer.stand.price_per_sqm);
+  const totalPrice = Number(buyer.stand?.size_sqm || 0) * Number(buyer.stand?.price_per_sqm || 0);
   const totalInterest = schedule?.periods?.reduce((acc: number, p: any) => acc + Number(p.interest_expected || 0), 0) || 0;
   const totalContractValue = totalPrice + totalInterest;
 
@@ -504,6 +508,12 @@ const BuyerProfile = () => {
                                         Applied to: <span className="text-secondary-400">{entry.allocationBreakdown}</span>
                                     </div>
                                 )}
+                                {entry.payment_method && (
+                                    <div className="text-[9px] font-bold text-secondary-500 flex items-center gap-1.5 uppercase tracking-tighter mt-0.5">
+                                        <CreditCard size={10} />
+                                        Method: <span className="text-secondary-400">{entry.payment_method}</span>
+                                    </div>
+                                )}
                             </div>
                         </td>
                         <td className="px-6 py-4">
@@ -528,9 +538,9 @@ const BuyerProfile = () => {
                         </td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-3">
-                            {entry.pop_submissions?.[0] && (
+                            {getReachableProofUrl(entry.pop_submissions?.[0]?.file_url) && (
                                 <a 
-                                    href={entry.pop_submissions[0].file_url} 
+                                    href={getReachableProofUrl(entry.pop_submissions?.[0]?.file_url)} 
                                     target="_blank" 
                                     rel="noreferrer"
                                     title="View Proof of Payment"
@@ -896,10 +906,10 @@ const BuyerProfile = () => {
                        <span className="text-xs text-secondary-400 font-bold uppercase tracking-wider">Stand Details</span>
                        <span className="px-2 py-0.5 rounded bg-primary-600 text-[10px] font-black tracking-widest uppercase">Verified</span>
                     </div>
-                    <div className="flex flex-col gap-2">
-                       <h3 className="text-3xl font-black italic">{buyer.stand.stand_number}</h3>
-                       <p className="text-sm text-secondary-400">{buyer.stand.size_sqm} Square Meters @ ${buyer.stand.price_per_sqm}/sqm</p>
-                    </div>
+                     <div className="flex flex-col gap-2">
+                       <h3 className="text-3xl font-black italic">{buyer.stand?.stand_number ?? 'Unallocated'}</h3>
+                       <p className="text-sm text-secondary-400">{buyer.stand?.size_sqm ?? '—'} Square Meters @ ${buyer.stand?.price_per_sqm ?? '—'}/sqm</p>
+                     </div>
                  </div>
               </div>
             </div>
@@ -1043,7 +1053,7 @@ const BuyerProfile = () => {
             <div className="pt-20 mt-auto border-t border-secondary-100 text-center">
                 <p className="text-[10px] font-black text-secondary-300 uppercase tracking-[1em]">OFFICIAL RECORD</p>
                 <p className="text-[9px] text-secondary-400 mt-4 leading-relaxed max-w-lg mx-auto italic">
-                   Certified statement of account issued by StandVault. Reflects verified financial transactions as of certification date. Reference: {buyer.id.toUpperCase()}
+                   Certified statement of account issued by StandVault. Reflects verified financial transactions as of certification date. Reference: {String(buyer.id ?? '').toUpperCase()}
                 </p>
             </div>
         </div>

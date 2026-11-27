@@ -157,7 +157,7 @@ export class ReportService {
              l.created_at.toISOString().split('T')[0],
              l.user?.email || 'SYSTEM',
              l.action,
-             `${l.entity_type} [${l.entity_id.slice(0,8)}]`,
+             `${l.entity_type} [${String(l.entity_id ?? '').slice(0,8)}]`,
              JSON.stringify(l.details).slice(0, 50) + '...'
           ]);
        }

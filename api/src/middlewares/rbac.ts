@@ -16,7 +16,7 @@ export const requireBuyerIsolation = async (req: any, res: Response, next: NextF
     return next();
   }
 
-  const requestedBuyerId = req.params.buyer_id || req.body.buyer_id;
+  const requestedBuyerId = req.params.buyer_id || req.body?.buyer_id;
   if (!requestedBuyerId) {
     return next(); // or block? Depends on route context. Assume we pass if no target is specified, letting business logic fail, but safely we should check if buyer profile matches
   }
@@ -35,7 +35,7 @@ export const requireProjectIsolation = async (req: any, res: Response, next: Nex
     return next();
   }
 
-  const requestedProjectId = req.params.id || req.params.project_id || req.body.project_id;
+  const requestedProjectId = req.params.id || req.params.project_id || req.body?.project_id;
   if (!requestedProjectId) {
     return next(); 
   }

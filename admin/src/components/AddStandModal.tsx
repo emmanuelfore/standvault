@@ -19,14 +19,28 @@ const AddStandModal: React.FC<AddStandModalProps> = ({ isOpen, onClose, projectI
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const size = Number(sizeSqm);
+    const price = Number(pricePerSqm);
+    if (!standNumber.trim()) {
+      setError('Please enter a stand number.');
+      return;
+    }
+    if (!Number.isFinite(size) || size <= 0) {
+      setError('Please enter a valid stand size greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setError('Please enter a valid price per sqm greater than zero.');
+      return;
+    }
     setLoading(true);
     setError('');
 
     try {
       await api.post(`/projects/${projectId}/stands`, {
-        stand_number: standNumber,
-        size_sqm: Number(sizeSqm),
-        price_per_sqm: Number(pricePerSqm)
+        stand_number: standNumber.trim(),
+        size_sqm: size,
+        price_per_sqm: price
       });
       
       setSuccess(true);

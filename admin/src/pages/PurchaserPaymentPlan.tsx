@@ -19,8 +19,11 @@ const PurchaserPaymentPlan = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   useEffect(() => {
+    if (!user?.buyerId) {
+      setLoading(false);
+      return;
+    }
     const fetchSchedule = async () => {
-      if (!user?.buyerId) return;
       try {
         setLoadError('');
         const response = await api.get(`/buyers/${user.buyerId}/schedule`);

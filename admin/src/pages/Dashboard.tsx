@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { 
+  Calendar,
   Users, 
   DollarSign, 
   Clock, 
   TrendingUp,
   ArrowUpRight,
   ArrowDownRight,
-  MoreVertical,
   Building2,
   PieChart as PieChartIcon
 } from 'lucide-react';
@@ -37,17 +38,62 @@ interface DashboardData {
   agedDebtDistribution: Array<{ name: string; value: number }>;
   collectionProgress: number;
   monthlyTarget: number;
+  totalBuyersTrend?: string;
+  totalCollectedTrend?: string;
+  totalOutstandingTrend?: string;
+  pendingPoPTrend?: string;
 }
 
-const StatCard = ({ title, value, icon: Icon, trend, trendValue, color }: any) => (
-  <div className="glass p-6 rounded-2xl flex flex-col gap-4 animate-in">
+const formatDateInput = (date: Date) => {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return localDate.toISOString().split('T')[0];
+};
+
+const getDefaultDateRange = () => {
+  const end = new Date();
+  const start = new Date();
+  start.setMonth(start.getMonth() - 3);
+  return {
+    startDate: formatDateInput(start),
+    endDate: formatDateInput(end)
+  };
+};
+
+const safeMoney = (value: unknown) => {
+  const num = Number(value);
+  return Number.isFinite(num)
+    ? num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '0.00';
+};
+
+const getPresetRange = (preset: string) => {
+  const end = new Date();
+  const start = new Date();
+
+  if (preset === 'month') {
+    start.setMonth(start.getMonth() - 1);
+  } else if (preset === 'year') {
+    start.setFullYear(start.getFullYear() - 1);
+  } else {
+    start.setMonth(start.getMonth() - 3);
+  }
+
+  return {
+    startDate: formatDateInput(start),
+    endDate: formatDateInput(end)
+  };
+};
+
+const StatCard = ({ title, value, icon: Icon, trend, trendValue, color, href, trendLabel = 'vs previous period' }: any) => (
+  <Link
+    to={href}
+    className="glass p-6 rounded-2xl flex flex-col gap-4 animate-in transition-all hover:-translate-y-0.5 hover:border-primary-500/40 hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-primary-500/50"
+  >
     <div className="flex items-center justify-between">
       <div className={cn("p-2 rounded-lg bg-opacity-20", color)}>
         <Icon size={24} className={cn("opacity-100", color.replace('bg-', 'text-'))} />
       </div>
-      <button className="text-secondary-500 hover:text-white transition-colors">
-        <MoreVertical size={18} />
-      </button>
+      <ArrowUpRight size={18} className="text-secondary-500 transition-colors" />
     </div>
     <div>
       <p className="text-secondary-400 text-sm font-medium">{title}</p>
@@ -56,17 +102,28 @@ const StatCard = ({ title, value, icon: Icon, trend, trendValue, color }: any) =
     <div className="flex items-center gap-2 mt-2">
       <div className={cn("flex items-center text-xs font-bold px-2 py-1 rounded-full", trend === 'up' ? "bg-green-500/10 text-green-500" : "bg-red-500/10 text-red-500")}>
         {trend === 'up' ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
-        {trendValue}
+        {trendValue || '+0%'}
       </div>
-      <span className="text-xs text-secondary-500">vs last month</span>
+      <span className="text-xs text-secondary-500">{trendLabel}</span>
     </div>
-  </div>
+  </Link>
 );
 
 const Dashboard = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [datePreset, setDatePreset] = useState('quarter');
+  const defaultRange = useMemo(() => getDefaultDateRange(), []);
+  const [startDate, setStartDate] = useState(defaultRange.startDate);
+  const [endDate, setEndDate] = useState(defaultRange.endDate);
   const { selectedProject, projects, selectProject } = useProject();
+
+  const dateParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    return params.toString();
+  }, [endDate, startDate]);
 
   useEffect(() => {
     if (!selectedProject) return;
@@ -74,7 +131,12 @@ const Dashboard = () => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const response = await api.get(`/projects/${selectedProject.id}/dashboard`);
+        const response = await api.get(`/projects/${selectedProject.id}/dashboard`, {
+          params: {
+            start_date: startDate,
+            end_date: endDate
+          }
+        });
         setData(response.data);
       } catch (err) {
         console.error('Failed to fetch dashboard data', err);
@@ -84,7 +146,15 @@ const Dashboard = () => {
     };
 
     fetchData();
-  }, [selectedProject]);
+  }, [endDate, selectedProject, startDate]);
+
+  const handlePresetChange = (preset: string) => {
+    setDatePreset(preset);
+    if (preset === 'custom') return;
+    const nextRange = getPresetRange(preset);
+    setStartDate(nextRange.startDate);
+    setEndDate(nextRange.endDate);
+  };
 
   if (!selectedProject) {
     return (
@@ -123,10 +193,40 @@ const Dashboard = () => {
           </h1>
           <p className="text-secondary-400 mt-1">Welcome back. Here's what's happening with your project today.</p>
         </div>
-        <div className="flex items-center gap-3">
-            <button className="px-4 py-2 bg-primary-600 rounded-xl text-sm font-bold hover:bg-primary-700 transition-all shadow-lg shadow-primary-600/20 active:scale-95">
-                Generate Invoice
-            </button>
+        <div className="glass rounded-2xl p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="flex items-center gap-2 px-3 py-2 bg-white/5 border border-white/10 rounded-xl">
+              <Calendar size={16} className="text-secondary-500" />
+              <select
+                value={datePreset}
+                onChange={(e) => handlePresetChange(e.target.value)}
+                className="bg-transparent outline-none text-sm font-bold"
+              >
+                <option value="quarter">Past quarter</option>
+                <option value="month">Past month</option>
+                <option value="year">Past year</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setStartDate(e.target.value);
+              }}
+              onClick={(e) => (e.currentTarget as HTMLInputElement).showPicker?.()}
+              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary-600/50"
+            />
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setEndDate(e.target.value);
+              }}
+              onClick={(e) => (e.currentTarget as HTMLInputElement).showPicker?.()}
+              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary-600/50"
+            />
         </div>
       </div>
 
@@ -144,33 +244,37 @@ const Dashboard = () => {
               title="Total Buyers" 
               value={data?.totalBuyers} 
               icon={Users} 
-              trend={(data as any)?.totalBuyersTrend?.startsWith('+') ? 'up' : 'down'} 
-              trendValue={(data as any)?.totalBuyersTrend} 
+              trend={data?.totalBuyersTrend?.startsWith('+') ? 'up' : 'down'} 
+              trendValue={data?.totalBuyersTrend} 
               color="bg-blue-500" 
+              href="/buyers"
             />
             <StatCard 
               title="Total Collected" 
-              value={`$${data?.totalCollected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} 
+              value={`$${safeMoney(data?.totalCollected)}`} 
               icon={DollarSign} 
-              trend={(data as any)?.totalCollectedTrend?.startsWith('+') ? 'up' : 'down'} 
-              trendValue={(data as any)?.totalCollectedTrend} 
+              trend={data?.totalCollectedTrend?.startsWith('+') ? 'up' : 'down'} 
+              trendValue={data?.totalCollectedTrend} 
               color="bg-green-500" 
+              href={`/payments${dateParams ? `?${dateParams}` : ''}`}
             />
             <StatCard 
               title="Outstanding" 
-              value={`$${data?.totalOutstanding.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} 
+              value={`$${safeMoney(data?.totalOutstanding)}`} 
               icon={TrendingUp} 
-              trend={(data as any)?.totalOutstandingTrend?.startsWith('+') ? 'up' : 'down'} 
-              trendValue={(data as any)?.totalOutstandingTrend} 
+              trend={data?.totalOutstandingTrend?.startsWith('+') ? 'up' : 'down'} 
+              trendValue={data?.totalOutstandingTrend} 
               color="bg-purple-500" 
+              href="/buyers?arrears=IN_ARREARS"
             />
             <StatCard 
               title="Pending PoPs" 
               value={data?.pendingPoP} 
               icon={Clock} 
-              trend={(data as any)?.pendingPoPTrend?.startsWith('+') ? 'up' : 'down'} 
-              trendValue={(data as any)?.pendingPoPTrend} 
+              trend={data?.pendingPoPTrend?.startsWith('+') ? 'up' : 'down'} 
+              trendValue={data?.pendingPoPTrend} 
               color="bg-orange-500" 
+              href="/pop-queue"
             />
           </>
         )}
@@ -272,12 +376,14 @@ const Dashboard = () => {
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-secondary-400 text-[10px] uppercase font-bold tracking-tighter">Overdue</span>
                     <span className="text-lg font-bold">
-                        {data?.agedDebtDistribution?.reduce((acc, curr) => acc + (curr.name !== 'Current' ? curr.value : 0), 0)}
+                        {Array.isArray(data?.agedDebtDistribution)
+                          ? data.agedDebtDistribution.reduce((acc: number, curr: any) => acc + (curr?.name !== 'Current' ? Number(curr?.value) || 0 : 0), 0)
+                          : 0}
                     </span>
                 </div>
             </div>
             <div className="flex flex-col gap-3">
-                {data?.agedDebtDistribution.map((debt, index) => (
+                {(Array.isArray(data?.agedDebtDistribution) ? data.agedDebtDistribution : []).map((debt: any, index: number) => (
                     <div key={debt.name} className="flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2">
                              <div className="w-2 h-2 rounded-full" style={{ backgroundColor: ['#22c55e','#3b82f6','#f59e0b','#ef4444'][index] }} />

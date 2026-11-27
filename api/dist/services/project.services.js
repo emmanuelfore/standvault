@@ -3,6 +3,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProjectService = void 0;
 const db_1 = require("../db");
 const client_1 = require("@prisma/client");
+const buildDateFilter = (startDate, endDate) => {
+    const filter = {};
+    if (startDate && !Number.isNaN(startDate.getTime()))
+        filter.gte = startDate;
+    if (endDate && !Number.isNaN(endDate.getTime())) {
+        const inclusiveEnd = new Date(endDate);
+        inclusiveEnd.setHours(23, 59, 59, 999);
+        filter.lte = inclusiveEnd;
+    }
+    return Object.keys(filter).length ? filter : undefined;
+};
 class ProjectService {
     static async createProject(data) {
         const { name, config } = data;
@@ -16,6 +27,8 @@ class ProjectService {
                     version: 1,
                     currency: config.currency,
                     deposit_pct: new client_1.Prisma.Decimal(config.deposit_pct),
+                    deposit_amount: config.deposit_amount ? new client_1.Prisma.Decimal(config.deposit_amount) : null,
+                    deposit_type: config.deposit_type || 'PERCENTAGE',
                     instalments_max: config.instalments_max,
                     interest_rate: new client_1.Prisma.Decimal(config.interest_rate),
                     penalty_rate: new client_1.Prisma.Decimal(config.penalty_rate)
@@ -48,10 +61,12 @@ class ProjectService {
                     project_id: id,
                     version: newVersion,
                     currency: newConfigData.currency ?? latestConfig.currency,
-                    deposit_pct: newConfigData.deposit_pct ? new client_1.Prisma.Decimal(newConfigData.deposit_pct) : latestConfig.deposit_pct,
+                    deposit_pct: newConfigData.deposit_pct !== undefined ? new client_1.Prisma.Decimal(newConfigData.deposit_pct) : latestConfig.deposit_pct,
+                    deposit_amount: newConfigData.deposit_amount !== undefined ? new client_1.Prisma.Decimal(newConfigData.deposit_amount) : latestConfig.deposit_amount,
+                    deposit_type: newConfigData.deposit_type ?? latestConfig.deposit_type,
                     instalments_max: newConfigData.instalments_max ?? latestConfig.instalments_max,
-                    interest_rate: newConfigData.interest_rate ? new client_1.Prisma.Decimal(newConfigData.interest_rate) : latestConfig.interest_rate,
-                    penalty_rate: newConfigData.penalty_rate ? new client_1.Prisma.Decimal(newConfigData.penalty_rate) : latestConfig.penalty_rate
+                    interest_rate: newConfigData.interest_rate !== undefined ? new client_1.Prisma.Decimal(newConfigData.interest_rate) : latestConfig.interest_rate,
+                    penalty_rate: newConfigData.penalty_rate !== undefined ? new client_1.Prisma.Decimal(newConfigData.penalty_rate) : latestConfig.penalty_rate
                 }
             });
             return newConfig;
@@ -119,12 +134,29 @@ class ProjectService {
         });
         return assignments.map(a => a.project);
     }
-    static async getDashboardData(projectId) {
+    static async getDashboardData(projectId, dateRange = {}) {
+        const currentDateFilter = buildDateFilter(dateRange.startDate, dateRange.endDate);
+        const currentStart = currentDateFilter?.gte;
+        const currentEnd = currentDateFilter?.lte;
+        const previousStart = currentStart && currentEnd
+            ? new Date(currentStart.getTime() - (currentEnd.getTime() - currentStart.getTime()) - 1)
+            : undefined;
+        const previousEnd = currentStart && currentEnd
+            ? new Date(currentStart.getTime() - 1)
+            : undefined;
+        const previousDateFilter = buildDateFilter(previousStart, previousEnd);
         const totalBuyers = await db_1.prisma.buyers.count({
-            where: { stand: { project_id: projectId } }
+            where: {
+                stand: { project_id: projectId },
+                ...(currentDateFilter ? { created_at: currentDateFilter } : {})
+            }
         });
         const pendingPoP = await db_1.prisma.pop_submissions.count({
-            where: { buyer: { stand: { project_id: projectId } }, status: 'PENDING' }
+            where: {
+                buyer: { stand: { project_id: projectId } },
+                status: 'PENDING',
+                ...(currentDateFilter ? { created_at: currentDateFilter } : {})
+            }
         });
         // 1. Lightning-fast payload retrieval using strict SELECT instead of INCLUDE
         // This reduces the DB wire transfer size by up to 90%, entirely fixing the Memory/Network bottleneck
@@ -178,6 +210,10 @@ class ProjectService {
         endOfMonth.setMonth(endOfMonth.getMonth() + 1);
         endOfMonth.setDate(0);
         endOfMonth.setHours(23, 59, 59, 999);
+        const periodStart = currentStart || startOfMonth;
+        const periodEnd = currentEnd || endOfMonth;
+        const comparisonStart = previousStart || new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() - 1, 1);
+        const comparisonEnd = previousEnd || new Date(startOfMonth.getTime() - 1);
         const agedDebtCategories = { 'Current': 0, '30 Days': 0, '60 Days': 0, '90+ Days': 0 };
         const now = new Date();
         // Arrays to manually group chart data and recent activity
@@ -193,7 +229,7 @@ class ProjectService {
         });
         // 3. Process EVERYTHING in-memory in one highly optimised loop
         for (const b of buyersWithStands) {
-            if (b.created_at < startOfMonth)
+            if (b.created_at >= comparisonStart && b.created_at <= comparisonEnd)
                 prevBuyers++;
             const standPrincipal = Number(b.stand?.size_sqm || 0) * Number(b.stand?.price_per_sqm || 0);
             totalStandValue += standPrincipal;
@@ -207,7 +243,7 @@ class ProjectService {
                     totalInterest += Number(period.interest_expected || 0);
                     const pDate = new Date(period.due_date);
                     // Monthly Target
-                    if (pDate >= startOfMonth && pDate <= endOfMonth) {
+                    if (pDate >= periodStart && pDate <= periodEnd) {
                         monthlyTarget += Number(period.total_expected || 0);
                     }
                     // Arrears calculations
@@ -224,7 +260,8 @@ class ProjectService {
                 const amt = Number(entry.amount || 0);
                 const eDate = new Date(entry.effective_date);
                 const cDate = new Date(entry.created_at);
-                if (entry.entry_type === 'PAYMENT' || entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY') {
+                const isInSelectedPeriod = eDate >= periodStart && eDate <= periodEnd;
+                if ((entry.entry_type === 'PAYMENT' || entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY') && isInSelectedPeriod) {
                     recentActivityPool.push({
                         id: entry.id,
                         buyer: `${b.first_name} ${b.last_name}`,
@@ -239,9 +276,9 @@ class ProjectService {
                     totalPayments += amt;
                     if (!entry.allocation_type || entry.allocation_type === 'STAND')
                         pool += amt;
-                    if (eDate >= startOfMonth && eDate <= endOfMonth)
+                    if (eDate >= periodStart && eDate <= periodEnd)
                         monthPaymentsSum += amt;
-                    if (eDate < startOfMonth)
+                    if (eDate >= comparisonStart && eDate <= comparisonEnd)
                         prevPaymentsSum += amt;
                     // Historic 6-month array mapping using pre-calculated boundaries
                     for (let i = 5; i >= 0; i--) {
@@ -254,14 +291,14 @@ class ProjectService {
                     totalReversals += amt;
                     if (!entry.allocation_type || entry.allocation_type === 'STAND')
                         pool -= amt;
-                    if (eDate >= startOfMonth && eDate <= endOfMonth)
+                    if (eDate >= periodStart && eDate <= periodEnd)
                         monthReversalsSum += amt;
-                    if (eDate < startOfMonth)
+                    if (eDate >= comparisonStart && eDate <= comparisonEnd)
                         prevReversalsSum += amt;
                 }
                 else if (entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY' || entry.entry_type === 'CHARGE') {
                     totalFeesAndPenalties += amt;
-                    if (cDate < startOfMonth)
+                    if (cDate >= comparisonStart && cDate <= comparisonEnd)
                         prevChargesAgg += amt;
                 }
             }
@@ -282,12 +319,14 @@ class ProjectService {
             }
         }
         const netPayments = totalPayments - totalReversals;
+        const periodNetPayments = monthPaymentsSum - monthReversalsSum;
+        const currentCollected = currentDateFilter ? periodNetPayments : netPayments;
         const totalContractValue = totalStandValue + totalInterest;
-        monthlyCollected = monthPaymentsSum - monthReversalsSum;
+        monthlyCollected = periodNetPayments;
         const collectionProgress = monthlyTarget === 0 ? 100 : Math.min(100, Math.round((monthlyCollected / monthlyTarget) * 100));
         // Calculate trends
         const prevPayments = prevPaymentsSum - prevReversalsSum;
-        const paymentTrend = prevPayments === 0 ? 0 : Math.round(((netPayments - prevPayments) / prevPayments) * 100);
+        const paymentTrend = prevPayments === 0 ? 0 : Math.round(((currentCollected - prevPayments) / prevPayments) * 100);
         const buyerTrend = prevBuyers === 0 ? 0 : Math.round(((totalBuyers - prevBuyers) / prevBuyers) * 100);
         const prevOutstandingValue = (totalStandValue + totalInterest + prevChargesAgg) - prevPayments;
         const currentOutstanding = (totalContractValue + totalFeesAndPenalties) - netPayments;
@@ -305,11 +344,18 @@ class ProjectService {
         }
         // Pending PoP Trend & Recent Pops
         const prevPendingPoP = await db_1.prisma.pop_submissions.count({
-            where: { buyer: { stand: { project_id: projectId } }, status: 'PENDING', created_at: { lt: startOfMonth } }
+            where: {
+                buyer: { stand: { project_id: projectId } },
+                status: 'PENDING',
+                ...(previousDateFilter ? { created_at: previousDateFilter } : { created_at: { lt: startOfMonth } })
+            }
         });
         const popTrend = prevPendingPoP === 0 ? 0 : Math.round(((pendingPoP - prevPendingPoP) / prevPendingPoP) * 100);
         const recentPoPs = await db_1.prisma.pop_submissions.findMany({
-            where: { buyer: { stand: { project_id: projectId } } },
+            where: {
+                buyer: { stand: { project_id: projectId } },
+                ...(currentDateFilter ? { created_at: currentDateFilter } : {})
+            },
             orderBy: { created_at: 'desc' }, take: 10, include: { buyer: true }
         });
         for (const p of recentPoPs) {
@@ -328,7 +374,7 @@ class ProjectService {
         return {
             totalBuyers,
             totalBuyersTrend: buyerTrend >= 0 ? `+${buyerTrend}%` : `${buyerTrend}%`,
-            totalCollected: totalPayments,
+            totalCollected: currentCollected,
             totalCollectedTrend: paymentTrend >= 0 ? `+${paymentTrend}%` : `${paymentTrend}%`,
             totalOutstanding: Math.max(0, currentOutstanding),
             totalOutstandingTrend: outstandingTrend >= 0 ? `+${outstandingTrend}%` : `${outstandingTrend}%`,

@@ -10,20 +10,27 @@ const PurchaserFees = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!user?.buyerId) {
+      setLoading(false);
+      return;
+    }
     const fetchFees = async () => {
-      if (!user?.buyerId) return;
-
       try {
         const response = await api.get(`/buyers/${user.buyerId}/ledger`);
-        const filtered = response.data
-          .filter((entry: any) => entry.entry_type !== 'PAYMENT' && entry.entry_type !== 'REVERSAL')
-          .map((entry: any) => ({
-            id: entry.id,
-            description: entry.description,
-            amount: Number(entry.amount),
-            date: new Date(entry.effective_date).toLocaleDateString(),
-            type: entry.entry_type
-          }));
+        const list = Array.isArray(response.data) ? response.data : [];
+        const filtered = list
+          .filter((entry: any) => entry && entry.entry_type !== 'PAYMENT' && entry.entry_type !== 'REVERSAL')
+          .map((entry: any, index: number) => {
+            const amount = Number(entry.amount);
+            const effective = entry.effective_date ? new Date(entry.effective_date) : null;
+            return {
+              id: entry.id ?? `fee-${index}`,
+              description: entry.description ?? 'Fee',
+              amount: Number.isFinite(amount) ? amount : 0,
+              date: effective && !Number.isNaN(effective.getTime()) ? effective.toLocaleDateString() : '—',
+              type: entry.entry_type ?? 'FEE'
+            };
+          });
         setFees(filtered);
       } catch (err) {
         console.error('Failed to fetch fees', err);
@@ -35,7 +42,7 @@ const PurchaserFees = () => {
     fetchFees();
   }, [user?.buyerId]);
 
-  const totalFees = fees.reduce((sum, fee) => sum + fee.amount, 0);
+  const totalFees = fees.reduce((sum, fee) => sum + (Number.isFinite(fee.amount) ? fee.amount : 0), 0);
 
   return (
     <div className="flex flex-col gap-10">

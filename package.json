@@ -5,9 +5,11 @@
   "main": "index.js",
   "scripts": {
     "dev:api": "npm run dev -w api",
+    "dev:api:tunnel": "npm run dev:tunnel -w api",
     "dev:admin": "npm run dev -w admin",
     "dev:portal": "npm run dev -w portal",
-    "dev:mobile": "cd mobile && npx cross-env EXPO_QR_CODE_SMALL=true REACT_NATIVE_PACKAGER_HOSTNAME=192.168.0.100 npm start",
+    "dev:mobile": "cd mobile && npx cross-env EXPO_QR_CODE_SMALL=true npm start -- --tunnel --clear",
+    "dev:mobile:local": "cd mobile && npx cross-env EXPO_QR_CODE_SMALL=true REACT_NATIVE_PACKAGER_HOSTNAME=172.20.10.6 npm start",
     "build:all": "npm run build -w api && npm run build -w admin && npm run build -w portal"
   },
   "keywords": [],

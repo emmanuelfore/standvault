@@ -11,6 +11,7 @@ const supabase_1 = require("../lib/supabase");
 const schedule_services_1 = require("./schedule.services");
 const client_2 = require("@prisma/client");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const validation_utils_1 = require("../utils/validation.utils");
 class BuyerService {
     static async ensureBuyerPortalAccess(email, password = 'password123') {
         const normalizedEmail = email.toLowerCase();
@@ -85,6 +86,15 @@ class BuyerService {
     }
     static async createBuyer(projectId, data) {
         const { stand_id, first_name, last_name, email, id_number, phone_number, allocation_date, total_contract_price, payment_plan_months, monthly_instalment, deposit_amount, legacy_customer_code } = data;
+        if (!validation_utils_1.ValidationUtils.isValidEmail(email)) {
+            throw { status: 400, message: 'Invalid email address format' };
+        }
+        if (id_number && !validation_utils_1.ValidationUtils.isValidNationalId(id_number)) {
+            throw { status: 400, message: 'Invalid National ID format (Expected: 12-345678A12)' };
+        }
+        if (phone_number && !validation_utils_1.ValidationUtils.isValidPhoneNumber(phone_number)) {
+            throw { status: 400, message: 'Invalid Phone Number format (Expected: +2637... or 07...)' };
+        }
         const normalizedEmail = email.toLowerCase();
         const currentConfig = await db_1.prisma.project_configs.findFirst({
             where: { project_id: projectId },

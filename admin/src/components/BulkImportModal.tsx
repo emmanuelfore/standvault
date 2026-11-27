@@ -16,19 +16,53 @@ const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, proj
   const [success, setSuccess] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Minimal CSV parser: handles quoted fields with commas and CRLF line endings.
+  const parseCsvLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') { cur += '"'; i++; }
+          else { inQuotes = false; }
+        } else { cur += ch; }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out.map(v => v.trim());
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Reset so re-selecting the same file still fires onChange.
+    e.target.value = '';
 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const text = event.target?.result as string;
+        const text = (event.target?.result as string).replace(/\r/g, '');
         const lines = text.split('\n');
-        const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
-        
+        const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase());
+
+        const required = ['stand_number', 'size_sqm', 'price_per_sqm'];
+        const missing = required.filter(h => !headers.includes(h));
+        if (missing.length > 0) {
+          setError(`CSV is missing required headers: ${missing.join(', ')}`);
+          return;
+        }
+
         const result = lines.slice(1).filter(line => line.trim()).map(line => {
-          const values = line.split(',').map(v => v.trim());
+          const values = parseCsvLine(line);
           const obj: any = {};
           headers.forEach((header, i) => {
             if (header === 'size_sqm' || header === 'price_per_sqm') {
@@ -40,6 +74,7 @@ const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, proj
           return obj;
         });
 
+        setError('');
         setData(result);
       } catch (err) {
         setError('Failed to parse CSV file. Ensure it has correct headers.');

@@ -1,134 +1,469 @@
-import { useState, useEffect } from 'react';
-import { 
-  Download, 
-  Search, 
-  Filter,
-  CheckCircle2
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  Eye,
+  Info,
+  Plus,
+  Receipt,
+  X,
+  XCircle,
 } from 'lucide-react';
+import api from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
+import { resolveProofUrl, isImageProofUrl, isPdfProofUrl } from '../lib/proofUrl';
 import { cn } from '../lib/utils';
+import { EmptyState, money, ScreenHeader, Spinner } from '../components/MobileUI';
 
-interface Transaction {
-  id: string;
-  date: string;
-  description: string;
-  type: 'PAYMENT' | 'CHARGE' | 'REVERSAL' | 'MIGRATION';
-  amount: number;
-  balance: number;
-  status: 'VERIFIED' | 'PENDING' | 'REJECTED';
-}
+const dateOptions = () => {
+  const now = new Date();
+  return [
+    { label: 'Today', date: now },
+    { label: 'End of Last Month', date: new Date(now.getFullYear(), now.getMonth(), 0) },
+    { label: 'End of 2025', date: new Date(2025, 11, 31) },
+    { label: 'End of 2024', date: new Date(2024, 11, 31) },
+  ];
+};
+
+const shortDate = (value: any) => {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
 
 const PaymentHistory = () => {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const { user } = useAuth();
+  const buyerId = user?.buyerId;
   const [loading, setLoading] = useState(true);
+  const [buyer, setBuyer] = useState<any>(null);
+  const [dashboard, setDashboard] = useState<any>(null);
+  const [ledger, setLedger] = useState<any[]>([]);
+  const [pops, setPops] = useState<any[]>([]);
+  const [view, setView] = useState<'STATEMENT' | 'FEES'>('STATEMENT');
+  const [showDateModal, setShowDateModal] = useState(false);
+  const [asAt, setAsAt] = useState(() => new Date());
+  const [selectedProof, setSelectedProof] = useState<any>(null);
 
   useEffect(() => {
-    // Mock Transaction History
-    setTimeout(() => {
-      setTransactions([
-        { id: '1', date: '2026-04-15', description: 'CBZ Bank Transfer Ref: 998231', type: 'PAYMENT', amount: 5000, balance: 25200, status: 'VERIFIED' },
-        { id: '2', date: '2026-04-12', description: 'Monthly Installment - April', type: 'CHARGE', amount: -1200, balance: 30200, status: 'VERIFIED' },
-        { id: '3', date: '2026-04-10', description: 'Opening Balance (Migrated)', type: 'MIGRATION', amount: 25000, balance: 29000, status: 'VERIFIED' },
-        { id: '4', date: '2026-03-30', description: 'Late Payment Penalty - March', type: 'CHARGE', amount: -50, balance: 4000, status: 'VERIFIED' },
-        { id: '5', date: '2026-03-15', description: 'EcoCash Cash-In Ref: 77123', type: 'PAYMENT', amount: 1500, balance: 3950, status: 'VERIFIED' },
-      ]);
+    if (!buyerId) {
       setLoading(false);
-    }, 600);
-  }, []);
+      return;
+    }
+    let mounted = true;
+    const load = async () => {
+      try {
+        const [buyerRes, dashboardRes, ledgerRes, popRes] = await Promise.allSettled([
+          api.get(`/buyers/${buyerId}`),
+          api.get(`/buyers/${buyerId}/dashboard`),
+          api.get(`/buyers/${buyerId}/ledger`),
+          api.get(`/buyers/${buyerId}/pop`),
+        ]);
+        if (!mounted) return;
+        if (buyerRes.status === 'fulfilled') setBuyer(buyerRes.value.data);
+        if (dashboardRes.status === 'fulfilled') setDashboard(dashboardRes.value.data);
+        if (ledgerRes.status === 'fulfilled' && Array.isArray(ledgerRes.value.data)) setLedger(ledgerRes.value.data);
+        if (popRes.status === 'fulfilled' && Array.isArray(popRes.value.data)) setPops(popRes.value.data);
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [buyerId]);
+
+  const statement = useMemo(() => {
+    const limit = new Date(asAt);
+    limit.setHours(23, 59, 59, 999);
+    const before = (entry: any) => {
+      const value = new Date(entry?.effective_date || entry?.created_at || entry?.payment_date);
+      return !Number.isNaN(value.getTime()) && value <= limit;
+    };
+
+    const relevantLedger = ledger.filter(before);
+    const contractValue = Number(
+      dashboard?.total_price || Number(buyer?.stand?.size_sqm || 0) * Number(buyer?.stand?.price_per_sqm || 0) || 0
+    );
+
+    let totalPaid = 0;
+    relevantLedger.forEach((entry) => {
+      if (!entry.is_verified) return;
+      if (entry.entry_type === 'PAYMENT') totalPaid += Number(entry.amount || 0);
+      if (entry.entry_type === 'REVERSAL') totalPaid -= Number(entry.amount || 0);
+    });
+
+    const feeEntries = relevantLedger.filter((entry) => ['FEE', 'PENALTY', 'CHARGE'].includes(entry.entry_type));
+    const fees = feeEntries.map((fee) => {
+      const paid = relevantLedger
+        .filter((payment) => payment.entry_type === 'PAYMENT' && payment.allocation_target_id === fee.id)
+        .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+      const amount = Number(fee.amount || 0);
+      const remaining = Math.max(0, amount - paid);
+      let status = remaining === 0 ? 'SETTLED' : paid > 0 ? 'PARTIAL' : 'OUTSTANDING';
+      if (!fee.is_verified) status = 'PENDING VERIFICATION';
+      return { ...fee, name: fee.description || 'Additional charge', amount, paid, remaining, status };
+    });
+
+    const totalFeeCharges = fees.reduce((sum, fee) => sum + fee.amount, 0);
+    const feesPaid = fees.reduce((sum, fee) => sum + fee.paid, 0);
+    const outstandingFees = fees.reduce((sum, fee) => sum + fee.remaining, 0);
+
+    const transactions = [
+      ...relevantLedger.map((entry) => ({
+        id: String(entry.id ?? `ledger-${Math.random()}`),
+        sourceType: 'LEDGER',
+        entry_type: entry.entry_type,
+        description: entry.description || (entry.entry_type === 'PAYMENT' ? 'Payment' : 'Charge'),
+        amount: Number(entry.amount || 0),
+        effective_date: entry.effective_date || entry.created_at,
+        payment_method: entry.payment_method,
+        status: entry.status || (entry.is_verified ? 'VERIFIED' : 'PENDING'),
+        proof_url: entry.proof_url || entry.file_url,
+        isDeposit: Boolean(entry.is_deposit),
+      })),
+      ...pops.filter(before).map((sub) => ({
+        id: String(sub.id ?? `pop-${Math.random()}`),
+        sourceType: 'POP',
+        entry_type: 'PAYMENT',
+        description: sub.notes || 'Proof of Payment Submission',
+        amount: Number(sub.amount || 0),
+        effective_date: sub.payment_date || sub.created_at,
+        payment_method: sub.payment_method,
+        status: sub.status || 'PENDING',
+        proof_url: sub.file_url,
+        isDeposit: false,
+      })),
+    ].sort((a, b) => new Date(b.effective_date).getTime() - new Date(a.effective_date).getTime());
+
+    return {
+      contractValue,
+      totalPaid,
+      fees,
+      totalFeeCharges,
+      feesPaid,
+      outstandingFees,
+      balance: contractValue + totalFeeCharges - totalPaid,
+      transactions,
+    };
+  }, [asAt, buyer, dashboard, ledger, pops]);
+
+  const downloadStatement = () => {
+    const rows = statement.transactions
+      .map(
+        (tx) =>
+          `<tr><td>${shortDate(tx.effective_date)}</td><td>${tx.description}</td><td style="text-align:right">${
+            tx.entry_type === 'PAYMENT' ? '' : `$${money(tx.amount, 2)}`
+          }</td><td style="text-align:right;color:#16a34a">${
+            tx.entry_type === 'PAYMENT' ? `$${money(tx.amount, 2)}` : ''
+          }</td></tr>`
+      )
+      .join('');
+    const html = `<html><head><title>Account Statement</title><style>
+      body{font-family:Arial,sans-serif;padding:32px;color:#0f172a}
+      h1{font-size:20px} table{width:100%;border-collapse:collapse;margin-top:24px}
+      th{text-align:left;background:#f1f5f9;padding:10px;font-size:11px;text-transform:uppercase}
+      td{padding:10px;border-bottom:1px solid #e2e8f0;font-size:12px}
+      .total{font-weight:bold;font-size:16px;color:#0d9488}
+    </style></head><body>
+      <h1>StandVault — Account Statement</h1>
+      <p>Statement as at ${asAt.toLocaleDateString()}</p>
+      <p>Contract value: $${money(statement.contractValue, 2)} · Paid: $${money(statement.totalPaid, 2)}</p>
+      <p class="total">Closing balance: $${money(statement.balance, 2)}</p>
+      <table><thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th></tr></thead><tbody>${rows}</tbody></table>
+    </body></html>`;
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+      win.print();
+    }
+  };
+
+  const downloadProof = async (proof: any) => {
+    const url = resolveProofUrl(proof?.proof_url || proof?.file_url);
+    if (url) window.open(url, '_blank', 'noopener');
+  };
+
+  if (loading) return <Spinner label="Loading your statement..." />;
+
+  const proofUrl = selectedProof ? resolveProofUrl(selectedProof.proof_url || selectedProof.file_url) : '';
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div>
-          <h1 className="text-4xl font-black tracking-tight">Payment History</h1>
-          <p className="text-secondary-400 mt-2">View an immutable chronological record of all your financial transactions.</p>
-        </div>
-        <button className="flex items-center gap-2 px-6 py-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl font-bold transition-all shadow-xl">
-          <Download size={20} />
-          Statement
+    <div className="min-h-screen bg-[#111827]">
+      <ScreenHeader
+        title="Account Statement"
+        subtitle={asAt.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+        back
+        action={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={downloadStatement}
+              className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-white/5 text-white"
+              aria-label="Download statement"
+            >
+              <Download size={19} />
+            </button>
+            <Link
+              to="/pop-upload"
+              className="grid h-9 w-9 place-items-center rounded-xl border border-teal-500/20 bg-teal-500/20 text-teal-300"
+              aria-label="Submit proof of payment"
+            >
+              <Plus size={19} />
+            </Link>
+          </div>
+        }
+      />
+
+      <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-2xl border border-white/5 bg-[#0f172a] p-3">
+        {view === 'STATEMENT' ? (
+          <>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Price</p>
+              <p className="mt-0.5 text-sm font-black text-white">${money(statement.contractValue)}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Paid</p>
+              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.totalPaid)}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Balance</p>
+              <p className="mt-0.5 text-sm font-black text-indigo-400">${money(statement.balance)}</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Total fees</p>
+              <p className="mt-0.5 text-sm font-black text-white">${money(statement.totalFeeCharges)}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Fees paid</p>
+              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.feesPaid)}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Outstanding</p>
+              <p className="mt-0.5 text-sm font-black text-red-400">${money(statement.outstandingFees)}</p>
+            </div>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowDateModal(true)}
+          className="ml-2 grid h-9 w-9 place-items-center rounded-lg bg-white/[0.03] text-slate-400"
+          aria-label="Select statement date"
+        >
+          <Clock size={14} />
         </button>
       </div>
 
-      <div className="glass rounded-[2rem] overflow-hidden animate-in">
-        <div className="p-8 border-b border-white/10 bg-white/5 flex flex-col md:flex-row gap-4 justify-between">
-           <div className="relative flex-1 max-w-md">
-             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-500" size={18} />
-             <input 
-               type="text" 
-               placeholder="Search transactions..." 
-               className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-primary-600/50 outline-none transition-all"
-             />
-           </div>
-           <div className="flex gap-2">
-             <button className="flex items-center gap-2 px-4 py-2 bg-secondary-900 border border-white/10 rounded-xl text-sm font-bold"><Filter size={16} /> Filter</button>
-           </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="bg-white/5 text-secondary-500 text-[10px] font-black uppercase tracking-[0.2em] border-b border-white/10">
-                 <th className="px-8 py-5">Date</th>
-                 <th className="px-8 py-5">Transaction Details</th>
-                 <th className="px-8 py-5">Type</th>
-                 <th className="px-8 py-5 text-right">Amount</th>
-                 <th className="px-8 py-5 text-right">Running Balance</th>
-                 <th className="px-8 py-5 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {loading ? (
-                Array(5).fill(0).map((_, i) => (
-                  <tr key={i} className="animate-pulse">
-                    <td colSpan={6} className="px-8 py-6"><div className="h-6 bg-white/5 rounded-lg w-full"></div></td>
-                  </tr>
-                ))
-              ) : transactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-white/5 transition-colors group cursor-pointer">
-                  <td className="px-8 py-6 text-sm font-medium text-secondary-400">{tx.date}</td>
-                  <td className="px-8 py-6">
-                    <p className="font-bold text-white group-hover:text-primary-400 transition-colors uppercase tracking-tight text-sm">{tx.description}</p>
-                    <p className="text-[10px] text-secondary-500 mt-0.5 tracking-widest font-black uppercase">Ref STV-{tx.id}00231</p>
-                  </td>
-                  <td className="px-8 py-6">
-                    <span className={cn(
-                      "px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border",
-                      tx.type === 'PAYMENT' ? "bg-green-500/10 text-green-400 border-green-500/20" :
-                      tx.type === 'CHARGE' ? "bg-orange-500/10 text-orange-400 border-orange-500/20" :
-                      tx.type === 'MIGRATION' ? "bg-blue-500/10 text-blue-400 border-blue-500/20" :
-                      "bg-red-500/10 text-red-400 border-red-500/20"
-                    )}>
-                      {tx.type}
-                    </span>
-                  </td>
-                  <td className={cn(
-                    "px-8 py-6 text-right font-black text-lg",
-                    tx.amount > 0 ? "text-green-400" : "text-white"
-                  )}>
-                    {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString()}
-                  </td>
-                  <td className="px-8 py-6 text-right font-black text-secondary-300">
-                    ${tx.balance.toLocaleString()}
-                  </td>
-                  <td className="px-8 py-6 text-right">
-                     <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase text-secondary-500">
-                       <CheckCircle2 size={12} className="text-primary-500" />
-                       {tx.status}
-                     </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="p-8 border-t border-white/10 bg-white/5 flex items-center justify-between text-secondary-500 text-xs font-bold uppercase tracking-widest">
-           <span>Total 5 Transactions</span>
-           <div className="flex gap-4">
-             <button className="hover:text-white transition-colors">Previous</button>
-             <button className="hover:text-white transition-colors">Next</button>
-           </div>
-        </div>
+      <div className="mx-4 mt-2 flex rounded-xl bg-white/[0.03] p-1">
+        {(['STATEMENT', 'FEES'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setView(tab)}
+            className={cn(
+              'flex-1 rounded-lg py-2 text-xs font-extrabold transition',
+              view === tab ? 'border border-white/10 bg-[#0f172a] text-white' : 'text-slate-600'
+            )}
+          >
+            {tab === 'STATEMENT' ? 'Transactions' : 'Fee Status'}
+          </button>
+        ))}
       </div>
+
+      <div className="px-4 pb-24 pt-3">
+        {view === 'STATEMENT' ? (
+          statement.transactions.length === 0 ? (
+            <EmptyState title="No Transactions" text="Your ledger and payment proofs will appear here." />
+          ) : (
+            statement.transactions.map((tx) => {
+              const isPayment = tx.entry_type === 'PAYMENT' || tx.sourceType === 'POP';
+              const isPending = ['PENDING', 'PENDING VERIFICATION'].includes(tx.status);
+              const isRejected = tx.status === 'REJECTED';
+              const proof = resolveProofUrl(tx.proof_url);
+              return (
+                <div
+                  key={tx.id}
+                  className="mb-3.5 flex gap-4 rounded-3xl border border-white/5 bg-white/[0.02] p-4"
+                >
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/5">
+                    {isPayment ? (
+                      <ArrowUpCircle size={24} color={isPending ? '#f59e0b' : '#22c55e'} />
+                    ) : (
+                      <ArrowDownCircle size={24} color="#ef4444" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="min-w-0 flex-1 truncate text-[15px] font-extrabold text-white">
+                        {tx.isDeposit ? 'Deposit Paid' : tx.description}
+                      </p>
+                      <p className={cn('shrink-0 text-base font-black', isPayment ? 'text-emerald-400' : 'text-red-400')}>
+                        {isPayment ? '+' : '-'}${money(tx.amount)}
+                      </p>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold text-slate-500">{shortDate(tx.effective_date)}</span>
+                        {tx.payment_method && (
+                          <span className="rounded-md bg-white/5 px-2 py-0.5 text-[9px] font-bold text-slate-400">
+                            {String(tx.payment_method).replaceAll('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-black uppercase',
+                          isPending
+                            ? 'bg-amber-400/10 text-amber-300'
+                            : isRejected
+                              ? 'bg-red-400/10 text-red-300'
+                              : 'bg-emerald-400/10 text-emerald-300'
+                        )}
+                      >
+                        {isPending ? <Clock size={10} /> : isRejected ? <XCircle size={10} /> : <CheckCircle2 size={10} />}
+                        {isPending ? 'PENDING' : isRejected ? 'REJECTED' : 'VERIFIED'}
+                      </span>
+                    </div>
+                    {proof && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProof(tx)}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-500/10 px-2.5 py-1.5 text-[11px] font-bold text-teal-300"
+                      >
+                        <Receipt size={14} /> View POP / Download
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )
+        ) : statement.fees.length === 0 ? (
+          <EmptyState title="No Additional Fees" text="Any project fees or penalties will be listed here." />
+        ) : (
+          statement.fees.map((fee) => {
+            const pct = fee.amount ? Math.max(0, Math.min(100, (fee.paid / fee.amount) * 100)) : 0;
+            const settled = fee.status === 'SETTLED';
+            return (
+              <div key={fee.id} className="mb-3.5 flex gap-4 rounded-3xl border border-white/5 bg-white/[0.02] p-4">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/5">
+                  <ArrowDownCircle size={24} color={settled ? '#16a34a' : '#dc2626'} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 flex-1 truncate text-[15px] font-extrabold text-white">{fee.name}</p>
+                    <p className="shrink-0 text-base font-black text-white">${money(fee.amount)}</p>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/5">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${pct}%`, backgroundColor: settled ? '#16a34a' : '#f59e0b' }}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-end justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-400">
+                        Paid: ${money(fee.paid)} • Rem: ${money(fee.remaining)}
+                      </p>
+                      <p className="mt-0.5 text-[10px] font-bold text-slate-600">{shortDate(fee.effective_date || fee.created_at)}</p>
+                    </div>
+                    <span
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[9px] font-black uppercase',
+                        settled
+                          ? 'bg-emerald-400/10 text-emerald-300'
+                          : fee.status === 'PARTIAL' || fee.status === 'PENDING VERIFICATION'
+                            ? 'bg-amber-400/10 text-amber-300'
+                            : 'bg-red-400/10 text-red-300'
+                      )}
+                    >
+                      {fee.status}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {showDateModal && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/70 px-6">
+          <div className="w-full max-w-[380px] rounded-3xl border border-white/10 bg-[#0f172a] p-6">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-white">Select Statement Date</h3>
+                <p className="mt-1 text-xs text-slate-500">Balances will be calculated as of this date.</p>
+              </div>
+              <button type="button" onClick={() => setShowDateModal(false)} className="text-slate-500">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2">
+              {dateOptions().map((option) => (
+                <button
+                  key={option.label}
+                  type="button"
+                  onClick={() => {
+                    setAsAt(option.date);
+                    setShowDateModal(false);
+                  }}
+                  className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] p-3.5 text-left"
+                >
+                  <span className="text-sm font-bold text-white">{option.label}</span>
+                  <span className="text-xs font-semibold text-slate-500">{option.date.toLocaleDateString()}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedProof && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/80 px-6">
+          <div className="w-full max-w-[380px] overflow-hidden rounded-3xl border border-white/10 bg-[#0f172a]">
+            <div className="flex items-start justify-between gap-3 p-5">
+              <div>
+                <h3 className="text-lg font-black text-white">Proof of Payment</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  ${money(selectedProof.amount, 2)} · {shortDate(selectedProof.effective_date)}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedProof(null)} className="text-slate-500">
+                <XCircle size={22} />
+              </button>
+            </div>
+            <div className="mx-5 grid min-h-[220px] place-items-center overflow-hidden rounded-2xl bg-black/30">
+              {proofUrl && isImageProofUrl(proofUrl) ? (
+                <img src={proofUrl} alt="Proof of payment" className="max-h-[320px] w-full object-contain" />
+              ) : proofUrl && isPdfProofUrl(proofUrl) ? (
+                <a href={proofUrl} target="_blank" rel="noreferrer" className="p-8 text-center text-sm font-bold text-teal-300">
+                  <Eye size={24} className="mx-auto mb-2" /> Tap to open PDF proof
+                </a>
+              ) : (
+                <Info size={36} className="text-slate-700" />
+              )}
+            </div>
+            <div className="p-5">
+              <button
+                type="button"
+                onClick={() => downloadProof(selectedProof)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 py-3.5 text-sm font-black text-white"
+              >
+                <Download size={17} /> Download Proof
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

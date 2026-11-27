@@ -51,9 +51,9 @@ const ManageAnnouncements = () => {
     fetchAnnouncements();
   }, [selectedProject]);
 
-  const filteredAnnouncements = announcements.filter(a => 
-    a.title.toLowerCase().includes(search.toLowerCase()) || 
-    a.message.toLowerCase().includes(search.toLowerCase())
+  const filteredAnnouncements = announcements.filter(a =>
+    String(a.title ?? '').toLowerCase().includes(search.toLowerCase()) ||
+    String(a.message ?? '').toLowerCase().includes(search.toLowerCase())
   );
 
   const {
@@ -67,6 +67,10 @@ const ManageAnnouncements = () => {
     setCurrentPage,
     setPageSize,
   } = usePagination(filteredAnnouncements, 10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, setCurrentPage]);
 
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,7 +159,11 @@ const ManageAnnouncements = () => {
                   <td className="px-6 py-4 text-secondary-400 max-w-md truncate">{ann.message}</td>
                   <td className="px-6 py-4 text-secondary-500 font-mono text-xs">{new Date(ann.created_at).toLocaleDateString()}</td>
                   <td className="px-6 py-4 text-right">
-                    <button className="p-2 text-secondary-500 hover:text-red-400 transition-colors">
+                    <button
+                      className="p-2 text-secondary-600 cursor-not-allowed transition-colors"
+                      title="Announcement deletion is not supported by the API yet"
+                      disabled
+                    >
                       <Trash2 size={16} />
                     </button>
                   </td>

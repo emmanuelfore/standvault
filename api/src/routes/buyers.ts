@@ -77,13 +77,15 @@ router.post('/:buyer_id/schedule', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']
   try {
     const schema = z.object({ 
       start_date: z.string().optional(),
+      deposit_date: z.string().optional(),
       customDeposit: z.number().nonnegative().optional(),
       customInstalments: z.number().int().positive().optional()
     });
-    const { start_date, customDeposit, customInstalments } = schema.parse(req.body);
+    const { start_date, deposit_date, customDeposit, customInstalments } = schema.parse(req.body);
     
     const schedule = await ScheduleService.initializeSchedule(req.params.buyer_id, {
        startDate: start_date ? new Date(start_date) : undefined,
+       depositDate: deposit_date ? new Date(deposit_date) : undefined,
        customInstalments,
        customDepositAmount: customDeposit
     });
@@ -128,7 +130,8 @@ router.post('/:buyer_id/ledger/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_
       effective_date: z.string(), // ISO desc
       file_url: z.string().url().optional(),
       allocation_type: z.enum(['STAND', 'FEE']).optional(),
-      allocation_target_id: z.string().optional()
+      allocation_target_id: z.string().optional(),
+      payment_method: z.string().optional()
     });
     const parsed = schema.parse(req.body);
     const entry = await LedgerService.addPayment(req.params.buyer_id, parsed, req.user.userId);
@@ -156,7 +159,11 @@ router.post('/:buyer_id/ledger/reversals', requireRole(['SYSTEM_ADMIN', 'PROJECT
 
 router.delete('/:buyer_id/ledger/:entry_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
+    // Ledger entries are immutable by design: deletions are always rejected
+    // with 409. entry_id is acknowledged here for audit clarity.
     await LedgerService.deletePayment();
+    // Should never resolve, but respond explicitly if policy ever changes.
+    res.status(204).send();
   } catch (err) {
     next(err);
   }
@@ -196,12 +203,26 @@ router.post('/:buyer_id/penalty/:calc_id/approve', requireRole(['SYSTEM_ADMIN', 
   }
 });
 
+router.get('/:buyer_id/pop', requireBuyerIsolation, async (req, res, next) => {
+  try {
+    const submissions = await PopService.listBuyerSubmissions(req.params.buyer_id);
+    res.json(submissions);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/:buyer_id/pop', requireBuyerIsolation, async (req, res, next) => {
   try {
     const schema = z.object({
       amount: z.number().positive(),
       payment_date: z.string(),
-      file_url: z.string().url()
+      file_url: z.string().url(),
+      payment_method: z.string().optional(),
+      reference_number: z.string().optional(),
+      notes: z.string().optional(),
+      allocation_type: z.string().optional(),
+      allocation_target_id: z.string().nullable().optional()
     });
     const parsed = schema.parse(req.body);
     const submission = await PopService.submitPop(req.params.buyer_id, parsed);

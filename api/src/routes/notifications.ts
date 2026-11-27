@@ -19,6 +19,17 @@ router.get('/mine', requireBuyerIsolation, async (req: any, res, next) => {
   }
 });
 
+router.patch('/read-all', requireBuyerIsolation, async (req: any, res, next) => {
+  try {
+    const buyerId = req.user.buyerId;
+    if (!buyerId) throw { status: 403, message: 'Not a buyer' };
+    const result = await NotificationService.markAllAsRead(buyerId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch('/:id/read', requireBuyerIsolation, async (req: any, res, next) => {
   try {
     const buyerId = req.user.buyerId;

@@ -1,144 +1,114 @@
-import { useState, useEffect } from 'react';
-import { 
-  CheckCircle2, 
-  Clock, 
-  AlertCircle,
-  HelpCircle
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock } from 'lucide-react';
+import api from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { cn } from '../lib/utils';
+import { EmptyState, money, ScreenHeader, Spinner } from '../components/MobileUI';
 
-interface SchedulePeriod {
-  period_number: number;
-  due_date: string;
-  amount_due: number;
-  amount_paid: number;
-  status: 'PAID' | 'PARTIAL'| 'PENDING' | 'OVERDUE';
-}
+const shortDate = (value: any) => {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
 
 const PaymentSchedule = () => {
-  const [schedule, setSchedule] = useState<SchedulePeriod[]>([]);
+  const { user } = useAuth();
+  const buyerId = user?.buyerId;
+  const [periods, setPeriods] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Mock Schedule
-    setTimeout(() => {
-      const mockSchedule: SchedulePeriod[] = [];
-      const now = new Date();
-      
-      for (let i = 1; i <= 24; i++) {
-        const dueDate = new Date(2026, i - 1, 1);
-        let status: 'PAID' | 'PARTIAL'| 'PENDING' | 'OVERDUE' = 'PENDING';
-        let paid = 0;
-        
-        if (dueDate < now) {
-          status = 'PAID';
-          paid = 1200;
-        } else if (i === now.getMonth() + 1) {
-          status = 'PENDING';
-          paid = 0;
-        }
-        
-        mockSchedule.push({
-          period_number: i,
-          due_date: dueDate.toISOString().split('T')[0],
-          amount_due: 1200,
-          amount_paid: paid,
-          status: status
-        });
-      }
-      setSchedule(mockSchedule);
+    if (!buyerId) {
       setLoading(false);
-    }, 600);
-  }, []);
+      return;
+    }
+    api
+      .get(`/buyers/${buyerId}`)
+      .then((response) => {
+        const schedules = Array.isArray(response.data?.schedules) ? response.data.schedules : [];
+        const active = schedules.find((schedule: any) => schedule.status === 'ACTIVE') || schedules[0];
+        setPeriods(Array.isArray(active?.periods) ? active.periods : []);
+      })
+      .catch(() => setPeriods([]))
+      .finally(() => setLoading(false));
+  }, [buyerId]);
+
+  if (loading) return <Spinner label="Loading your payment plan..." />;
+
+  const completed = periods.filter((period) => {
+    const paid = Number(period.paid_amount || period.amount_paid || 0);
+    return paid >= Number(period.total_expected || 0);
+  }).length;
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#111827] pb-8">
+      <ScreenHeader title="Payment Plan" subtitle={`${periods.length} instalments`} back />
+
+      <div className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white/5 bg-[#0f172a] p-4">
         <div>
-          <h1 className="text-4xl font-black tracking-tight">Payment Plan</h1>
-          <p className="text-secondary-400 mt-2">Track your monthly instalments and upcoming due dates.</p>
+          <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Terms</p>
+          <p className="mt-1 text-lg font-black text-white">{periods.length}</p>
         </div>
-        <div className="flex items-center gap-4 bg-white/5 border border-white/10 rounded-2xl p-4">
-           <div className="text-right">
-             <p className="text-xs text-secondary-500 font-bold uppercase tracking-widest">Total Terms</p>
-             <p className="font-black text-xl">24 <span className="text-xs text-secondary-600 font-medium tracking-normal">Months</span></p>
-           </div>
-           <div className="w-px h-10 bg-white/10"></div>
-           <div className="text-right">
-             <p className="text-xs text-secondary-500 font-bold uppercase tracking-widest">Completed</p>
-             <p className="font-black text-xl text-primary-400">4 <span className="text-xs text-secondary-600 font-medium tracking-normal">/ 24</span></p>
-           </div>
+        <div className="h-9 w-px bg-white/10" />
+        <div className="flex-1 text-right">
+          <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Completed</p>
+          <p className="mt-1 text-lg font-black text-teal-400">
+            {completed} / {periods.length}
+          </p>
         </div>
       </div>
 
-      <div className="glass rounded-[2rem] overflow-hidden animate-in">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="bg-white/5 text-secondary-500 text-[10px] font-black uppercase tracking-[0.2em] border-b border-white/10">
-                 <th className="px-8 py-5">#</th>
-                 <th className="px-8 py-5">Due Date</th>
-                 <th className="px-8 py-5">Amount Due</th>
-                 <th className="px-8 py-5">Amount Paid</th>
-                 <th className="px-8 py-5">Balance for Period</th>
-                 <th className="px-8 py-5 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {loading ? (
-                Array(6).fill(0).map((_, i) => (
-                  <tr key={i} className="animate-pulse">
-                    <td colSpan={6} className="px-8 py-6"><div className="h-4 bg-white/5 rounded w-full"></div></td>
-                  </tr>
-                ))
-              ) : schedule.map((period) => (
-                <tr key={period.period_number} className={cn(
-                  "transition-colors group",
-                  period.status === 'OVERDUE' ? "bg-red-500/5 hover:bg-red-500/10" : "hover:bg-white/5"
-                )}>
-                  <td className="px-8 py-6 text-sm font-bold text-secondary-500">{period.period_number.toString().padStart(2, '0')}</td>
-                  <td className="px-8 py-6 font-bold tracking-tight">{period.due_date}</td>
-                  <td className="px-8 py-6 font-black">${period.amount_due.toLocaleString()}</td>
-                  <td className="px-8 py-6 font-bold text-green-400">
-                    {period.amount_paid > 0 ? `$${period.amount_paid.toLocaleString()}` : '-'}
-                  </td>
-                  <td className="px-8 py-6 text-sm font-medium text-secondary-400">
-                    ${(period.amount_due - period.amount_paid).toLocaleString()}
-                  </td>
-                  <td className="px-8 py-6 text-right">
-                     <span className={cn(
-                       "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border inline-flex items-center gap-1.5",
-                       period.status === 'PAID' ? "bg-green-500/10 text-green-400 border-green-500/20" :
-                       period.status === 'OVERDUE' ? "bg-red-500/10 text-red-400 border-red-500/20" :
-                       period.status === 'PARTIAL' ? "bg-orange-500/10 text-orange-400 border-orange-500/20" :
-                       "bg-white/5 text-secondary-500 border-white/10"
-                     )}>
-                       {period.status === 'PAID' && <CheckCircle2 size={12} />}
-                       {period.status === 'OVERDUE' && <AlertCircle size={12} />}
-                       {period.status === 'PENDING' && <Clock size={12} />}
-                       {period.status}
-                     </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {periods.length === 0 ? (
+        <EmptyState title="No Payment Plan" text="Your instalment schedule will appear here once it has been issued." />
+      ) : (
+        <div className="px-4 pt-4">
+          {periods.map((period) => {
+            const due = Number(period.total_expected || 0);
+            const paid = Number(period.paid_amount || period.amount_paid || 0);
+            const overdue = paid < due && new Date(period.due_date) < new Date();
+            const status = period.status === 'PAID' || paid >= due ? 'PAID' : overdue ? 'OVERDUE' : period.status === 'PARTIAL' ? 'PARTIAL' : 'PENDING';
+            return (
+              <div
+                key={period.period_number}
+                className={cn(
+                  'mb-3 flex items-center justify-between gap-3 rounded-2xl border p-4',
+                  status === 'OVERDUE' ? 'border-red-400/20 bg-red-400/[0.06]' : 'border-white/5 bg-white/[0.02]'
+                )}
+              >
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                    Period {String(period.period_number).padStart(2, '0')}
+                  </p>
+                  <p className="mt-1 text-sm font-black text-white">{shortDate(period.due_date)}</p>
+                  <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
+                    Paid ${money(paid)} of ${money(due)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-base font-black text-white">${money(due)}</p>
+                  <span
+                    className={cn(
+                      'mt-1 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-black uppercase',
+                      status === 'PAID'
+                        ? 'bg-emerald-400/10 text-emerald-300'
+                        : status === 'OVERDUE'
+                          ? 'bg-red-400/10 text-red-300'
+                          : status === 'PARTIAL'
+                            ? 'bg-amber-400/10 text-amber-300'
+                            : 'bg-white/5 text-slate-500'
+                    )}
+                  >
+                    {status === 'PAID' && <CheckCircle2 size={10} />}
+                    {status === 'OVERDUE' && <AlertCircle size={10} />}
+                    {status === 'PENDING' && <Clock size={10} />}
+                    {status}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
-      </div>
-
-      <div className="p-8 rounded-[2rem] bg-primary-600/5 border border-primary-500/10 flex items-start gap-4">
-         <div className="p-3 bg-primary-600/20 rounded-2xl text-primary-400 shrink-0">
-           <HelpCircle size={24} />
-         </div>
-         <div className="flex flex-col gap-2">
-            <h4 className="font-bold text-lg">About your payment plan</h4>
-            <p className="text-secondary-400 text-sm leading-relaxed">
-              This payment plan is based on your initial contract for <span className="text-white font-bold italic">Stand A-101</span>. 
-              Any additional charges, penalties, or bulk project fees applied to your account will automatically trigger a 
-              recalculation of your future instalments upon administrator approval.
-            </p>
-         </div>
-      </div>
+      )}
     </div>
   );
 };

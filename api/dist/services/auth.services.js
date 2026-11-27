@@ -30,8 +30,21 @@ class AuthService {
             throw { status: 500, message: `Unable to create Supabase Auth user: ${createError.message}` };
         }
     }
-    static async login(email, password) {
-        const normalizedEmail = email.toLowerCase();
+    static async login(identifier, password) {
+        let normalizedEmail = identifier.trim().toLowerCase();
+        // Check if identifier is an email. If not, treat as National ID
+        if (!normalizedEmail.includes('@')) {
+            const buyer = await db_1.prisma.buyers.findFirst({
+                where: { id_number: identifier.trim() },
+                include: { user: true }
+            });
+            if (buyer && buyer.user) {
+                normalizedEmail = buyer.user.email.toLowerCase();
+            }
+            else {
+                throw { status: 401, message: 'Invalid identifier or password' };
+            }
+        }
         const user = await db_1.prisma.users.findUnique({ where: { email: normalizedEmail } });
         if (!user) {
             throw { status: 401, message: 'Invalid email or password' };

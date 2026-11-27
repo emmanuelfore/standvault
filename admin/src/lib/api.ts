@@ -22,8 +22,9 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && token && !isAuthBootstrapRequest) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
+      const loginUrl = `${import.meta.env.BASE_URL}login`;
       if (!window.location.pathname.includes('/login')) {
-        window.location.href = '/login';
+        window.location.href = loginUrl;
       }
     }
     return Promise.reject(error);

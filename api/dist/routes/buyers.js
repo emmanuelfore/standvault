@@ -77,12 +77,14 @@ router.post('/:buyer_id/schedule', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PRO
     try {
         const schema = zod_1.z.object({
             start_date: zod_1.z.string().optional(),
+            deposit_date: zod_1.z.string().optional(),
             customDeposit: zod_1.z.number().nonnegative().optional(),
             customInstalments: zod_1.z.number().int().positive().optional()
         });
-        const { start_date, customDeposit, customInstalments } = schema.parse(req.body);
+        const { start_date, deposit_date, customDeposit, customInstalments } = schema.parse(req.body);
         const schedule = await schedule_services_1.ScheduleService.initializeSchedule(req.params.buyer_id, {
             startDate: start_date ? new Date(start_date) : undefined,
+            depositDate: deposit_date ? new Date(deposit_date) : undefined,
             customInstalments,
             customDepositAmount: customDeposit
         });
@@ -127,7 +129,8 @@ router.post('/:buyer_id/ledger/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN
             effective_date: zod_1.z.string(), // ISO desc
             file_url: zod_1.z.string().url().optional(),
             allocation_type: zod_1.z.enum(['STAND', 'FEE']).optional(),
-            allocation_target_id: zod_1.z.string().optional()
+            allocation_target_id: zod_1.z.string().optional(),
+            payment_method: zod_1.z.string().optional()
         });
         const parsed = schema.parse(req.body);
         const entry = await ledger_services_1.LedgerService.addPayment(req.params.buyer_id, parsed, req.user.userId);
@@ -155,7 +158,11 @@ router.post('/:buyer_id/ledger/reversals', (0, rbac_1.requireRole)(['SYSTEM_ADMI
 });
 router.delete('/:buyer_id/ledger/:entry_id', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
     try {
+        // Ledger entries are immutable by design: deletions are always rejected
+        // with 409. entry_id is acknowledged here for audit clarity.
         await ledger_services_1.LedgerService.deletePayment();
+        // Should never resolve, but respond explicitly if policy ever changes.
+        res.status(204).send();
     }
     catch (err) {
         next(err);
@@ -194,12 +201,26 @@ router.post('/:buyer_id/penalty/:calc_id/approve', (0, rbac_1.requireRole)(['SYS
         next(err);
     }
 });
+router.get('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+    try {
+        const submissions = await pop_services_1.PopService.listBuyerSubmissions(req.params.buyer_id);
+        res.json(submissions);
+    }
+    catch (err) {
+        next(err);
+    }
+});
 router.post('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
             payment_date: zod_1.z.string(),
-            file_url: zod_1.z.string().url()
+            file_url: zod_1.z.string().url(),
+            payment_method: zod_1.z.string().optional(),
+            reference_number: zod_1.z.string().optional(),
+            notes: zod_1.z.string().optional(),
+            allocation_type: zod_1.z.string().optional(),
+            allocation_target_id: zod_1.z.string().nullable().optional()
         });
         const parsed = schema.parse(req.body);
         const submission = await pop_services_1.PopService.submitPop(req.params.buyer_id, parsed);

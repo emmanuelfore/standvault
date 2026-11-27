@@ -35,8 +35,22 @@ const PurchaserAnnouncements = () => {
     try {
       await api.patch(`/notifications/${id}/read`);
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_read: true } : a));
+      window.dispatchEvent(new Event('notifications:read'));
     } catch (err) {
       console.error('Failed to mark as read', err);
+    }
+  };
+
+  const unreadCount = announcements.filter((a) => !a.is_read).length;
+
+  const markAllAsRead = async () => {
+    if (unreadCount === 0) return;
+    try {
+      await api.patch('/notifications/read-all');
+      setAnnouncements(prev => prev.map((a) => ({ ...a, is_read: true })));
+      window.dispatchEvent(new Event('notifications:read'));
+    } catch (err) {
+      console.error('Failed to mark all as read', err);
     }
   };
 
@@ -74,6 +88,19 @@ const PurchaserAnnouncements = () => {
 
       {activeTab === 'updates' ? (
         <div className="flex flex-col gap-6 animate-in">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-secondary-500 font-bold">
+              {unreadCount === 0 ? 'All caught up' : `${unreadCount} unread`}
+            </p>
+            {unreadCount > 0 && (
+              <button
+                onClick={markAllAsRead}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold transition-all"
+              >
+                Mark all as read
+              </button>
+            )}
+          </div>
           {loading ? (
              Array(3).fill(0).map((_, i) => (
                <div key={i} className="h-40 glass rounded-[2rem] animate-pulse"></div>

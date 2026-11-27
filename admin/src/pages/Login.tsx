@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
-  Building2, 
   Mail, 
   Lock, 
   ArrowRight, 
@@ -10,6 +9,8 @@ import {
   EyeOff
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+
+const logoUrl = `${import.meta.env.BASE_URL}logo.png`;
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -27,9 +28,10 @@ const Login = () => {
     
     try {
       await signIn(email, password);
-      navigate('/');
+      navigate('/app');
     } catch (err: any) {
       setError(err.response?.data?.error || err.message || 'Login failed');
+    } finally {
       setLoading(false);
     }
   };
@@ -42,9 +44,7 @@ const Login = () => {
 
       <div className="w-full max-w-md animate-in relative z-10">
         <div className="flex flex-col items-center gap-4 mb-10">
-          <div className="w-16 h-16 bg-primary-600 rounded-3xl flex items-center justify-center shadow-2xl shadow-primary-600/40">
-            <Building2 className="text-white" size={32} />
-          </div>
+          <img src={logoUrl} alt="StandVault" className="w-16 h-16 rounded-3xl object-cover shadow-2xl shadow-primary-600/40" />
           <div className="text-center">
              <h1 className="text-4xl font-black tracking-tighter text-white">StandVault</h1>
              <p className="text-secondary-400 font-medium uppercase tracking-[0.2em] text-[10px] mt-1">Unified Property Platform</p>

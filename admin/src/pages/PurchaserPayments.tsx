@@ -587,7 +587,7 @@ const PurchaserPayments = () => {
                                         <span className={fee.remaining === 0 ? "text-green-400" : "text-secondary-500"}>
                                             {fee.remaining === 0 ? 'Settled' : 'In Progress'}
                                         </span>
-                                        <span className="text-secondary-400">{Math.round((fee.paid / Number(fee.amount)) * 100)}%</span>
+                                        <span className="text-secondary-400">{Math.round(Number(fee.amount) ? (fee.paid / Number(fee.amount)) * 100 : 0)}%</span>
                                     </div>
                                     <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden">
                                         <div 
@@ -595,7 +595,7 @@ const PurchaserPayments = () => {
                                                 "h-full rounded-full transition-all duration-500",
                                                 fee.remaining === 0 ? "bg-green-500" : "bg-primary-500"
                                             )}
-                                            style={{ width: `${(fee.paid / Number(fee.amount)) * 100}%` }}
+                                            style={{ width: `${Number(fee.amount) ? Math.max(0, Math.min(100, (fee.paid / Number(fee.amount)) * 100)) : 0}%` }}
                                         />
                                     </div>
                                 </div>

@@ -12,6 +12,7 @@ interface ConfirmScheduleModalProps {
 
 const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onClose, buyerId, buyerName, onSuccess }) => {
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [depositDate, setDepositDate] = useState(new Date().toISOString().split('T')[0]);
   const [customDeposit, setCustomDeposit] = useState<string>('');
   const [customInstalments, setCustomInstalments] = useState<string>('');
   const [buyer, setBuyer] = useState<any>(null);
@@ -52,6 +53,7 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
     try {
       await api.post(`/buyers/${buyerId}/schedule`, {
         start_date: startDate,
+        deposit_date: depositDate,
         customDeposit: customDeposit ? Number(customDeposit) : undefined,
         customInstalments: customInstalments ? Number(customInstalments) : undefined
       });
@@ -61,6 +63,8 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
         onSuccess();
         onClose();
         setSuccess(false);
+        setStartDate(new Date().toISOString().split('T')[0]);
+        setDepositDate(new Date().toISOString().split('T')[0]);
         setCustomDeposit('');
         setCustomInstalments('');
       }, 1500);
@@ -153,19 +157,36 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2">
-                    <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">First Due Date</label>
-                    <div className="relative group">
-                      <Calendar className="absolute left-6 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
-                      <input 
-                        type="date" 
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        onClick={(e) => (e.target as any).showPicker?.()}
-                        style={{ colorScheme: 'dark' }}
-                        className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-14 pr-6 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all font-bold cursor-pointer"
-                        required
-                      />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="flex flex-col gap-2">
+                      <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">First Due Date</label>
+                      <div className="relative group">
+                        <Calendar className="absolute left-6 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
+                        <input 
+                          type="date" 
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          onClick={(e) => (e.currentTarget as HTMLInputElement).showPicker?.()}
+                          style={{ colorScheme: 'dark' }}
+                          className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-14 pr-6 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all font-bold cursor-pointer"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Deposit Paid Date</label>
+                      <div className="relative group">
+                        <Calendar className="absolute left-6 top-1/2 -translate-y-1/2 text-secondary-600 group-focus-within:text-primary-400 transition-colors" size={20} />
+                        <input 
+                          type="date" 
+                          value={depositDate}
+                          onChange={(e) => setDepositDate(e.target.value)}
+                          onClick={(e) => (e.currentTarget as HTMLInputElement).showPicker?.()}
+                          style={{ colorScheme: 'dark' }}
+                          className="w-full bg-secondary-950 border border-white/10 rounded-2xl py-4 pl-14 pr-6 focus:ring-4 focus:ring-primary-600/20 outline-none transition-all font-bold cursor-pointer"
+                          required
+                        />
+                      </div>
                     </div>
                   </div>
 

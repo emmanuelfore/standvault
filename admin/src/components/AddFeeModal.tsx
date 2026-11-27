@@ -20,13 +20,22 @@ const AddFeeModal: React.FC<AddFeeModalProps> = ({ isOpen, onClose, buyerId, buy
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedAmount = parseFloat(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError('Please enter a valid fee amount greater than zero.');
+      return;
+    }
+    if (!description.trim()) {
+      setError('Please enter a fee description.');
+      return;
+    }
     setLoading(true);
     setError('');
 
     try {
       await api.post(`/buyers/${buyerId}/ledger/fees`, { // Keeping the endpoint path for compatibility or updating if needed
-        amount: parseFloat(amount),
-        description,
+        amount: parsedAmount,
+        description: description.trim(),
         effective_date: effectiveDate
       });
       

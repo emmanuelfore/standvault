@@ -21,10 +21,22 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const getStoredUser = (): User | null => {
   try {
     const raw = localStorage.getItem('user');
-    return raw ? JSON.parse(raw) : null;
+    return raw ? normalizeUser(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
+};
+
+// Backend login returns { id, ... } while GET /auth/me returns
+// { userId, ... }. Normalize both shapes so callers can rely on `id`.
+const normalizeUser = (raw: any): User | null => {
+  if (!raw) return null;
+  return {
+    id: raw.id ?? raw.userId ?? '',
+    email: raw.email ?? '',
+    role: raw.role ?? '',
+    buyerId: raw.buyerId ?? raw.buyer_id ?? null,
+  };
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -55,8 +67,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             Authorization: `Bearer ${accessToken}`
           }
         });
-        localStorage.setItem('user', JSON.stringify(response.data.user));
-        setUser(response.data.user);
+        const normalized = normalizeUser(response.data.user);
+        localStorage.setItem('user', JSON.stringify(normalized));
+        setUser(normalized);
       } catch (err) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
@@ -77,8 +90,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         api.get('/auth/me', {
           headers: { Authorization: `Bearer ${session.access_token}` }
         }).then((response) => {
-          localStorage.setItem('user', JSON.stringify(response.data.user));
-          setUser(response.data.user);
+          const normalized = normalizeUser(response.data.user);
+          localStorage.setItem('user', JSON.stringify(normalized));
+          setUser(normalized);
         }).catch(() => {
           localStorage.removeItem('token');
           localStorage.removeItem('user');
@@ -99,8 +113,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signIn = async (email: string, password: string) => {
-    const response = await api.post('/auth/login', { email, password });
-    const { token, refreshToken, user } = response.data;
+    const response = await api.post('/auth/login', { identifier: email, password });
+    const { token, refreshToken, user: rawUser } = response.data;
+    const user = normalizeUser(rawUser);
+    if (!user?.id) {
+      throw new Error('Login returned an unexpected user shape.');
+    }
 
     await supabase.auth.setSession({
       access_token: token,

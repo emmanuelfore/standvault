@@ -195,7 +195,7 @@ const Reports = () => {
            </div>
 
            {/* Quick Reference Chart (Conditional) */}
-           {activeReport === 'aged-debt' && stats?.agedDebtDistribution && (
+           {activeReport === 'aged-debt' && Array.isArray(stats?.agedDebtDistribution) && (
               <div className="bg-white/5 rounded-3xl border border-white/10 p-6">
                  <p className="text-[10px] font-black uppercase text-secondary-500 tracking-widest mb-4 italic">Arrears Snapshot</p>
                  <div className="h-40 w-full">

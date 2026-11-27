@@ -32,6 +32,8 @@ router.post('/', (0, rbac_1.requireRole)(['SYSTEM_ADMIN']), async (req, res, nex
             config: zod_1.z.object({
                 currency: zod_1.z.string(),
                 deposit_pct: zod_1.z.number().min(0).max(100),
+                deposit_amount: zod_1.z.number().min(0).optional(),
+                deposit_type: zod_1.z.enum(['PERCENTAGE', 'FIXED']).optional(),
                 instalments_max: zod_1.z.number().int().positive(),
                 interest_rate: zod_1.z.number().min(0),
                 penalty_rate: zod_1.z.number().min(0)
@@ -61,6 +63,8 @@ router.patch('/:id/config', (0, rbac_1.requireRole)(['SYSTEM_ADMIN']), async (re
         const schema = zod_1.z.object({
             currency: zod_1.z.string().optional(),
             deposit_pct: zod_1.z.number().min(0).max(100).optional(),
+            deposit_amount: zod_1.z.number().min(0).optional(),
+            deposit_type: zod_1.z.enum(['PERCENTAGE', 'FIXED']).optional(),
             instalments_max: zod_1.z.number().int().positive().optional(),
             interest_rate: zod_1.z.number().min(0).optional(),
             penalty_rate: zod_1.z.number().min(0).optional()
@@ -148,7 +152,8 @@ router.post('/:id/buyers', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADM
             last_name: zod_1.z.string(),
             email: zod_1.z.string().email(),
             id_number: zod_1.z.string().optional(),
-            phone_number: zod_1.z.string().optional()
+            phone_number: zod_1.z.string().optional(),
+            allocation_date: zod_1.z.string().optional()
         });
         const parsed = schema.parse(req.body);
         const buyer = await buyer_services_1.BuyerService.createBuyer(req.params.id, parsed);
@@ -198,7 +203,8 @@ router.get('/:id/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_AD
             name: zod_1.z.string().optional(),
             stand_number: zod_1.z.string().optional(),
             start_date: zod_1.z.string().optional(),
-            end_date: zod_1.z.string().optional()
+            end_date: zod_1.z.string().optional(),
+            allocation_type: zod_1.z.string().optional()
         });
         const parsed = schema.parse(req.query);
         const payments = await ledger_services_1.LedgerService.listProjectPayments(req.params.id, parsed);
@@ -339,7 +345,15 @@ router.get('/:id/reports/custom', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJ
 });
 router.get('/:id/dashboard', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
-        const data = await project_services_1.ProjectService.getDashboardData(req.params.id);
+        const schema = zod_1.z.object({
+            start_date: zod_1.z.string().optional(),
+            end_date: zod_1.z.string().optional()
+        });
+        const parsed = schema.parse(req.query);
+        const data = await project_services_1.ProjectService.getDashboardData(req.params.id, {
+            startDate: parsed.start_date ? new Date(parsed.start_date) : undefined,
+            endDate: parsed.end_date ? new Date(parsed.end_date) : undefined
+        });
         res.json(data);
     }
     catch (err) {

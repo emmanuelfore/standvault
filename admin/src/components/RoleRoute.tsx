@@ -22,7 +22,7 @@ export const RoleRoute = ({ allowedRoles, fallbackTo }: RoleRouteProps) => {
   }
 
   if (!allowedRoles.includes(user.role)) {
-    return <Navigate to={fallbackTo || (user.role === 'BUYER' ? '/' : '/')} replace />;
+    return <Navigate to={fallbackTo || '/app'} replace />;
   }
 
   return <Outlet />;

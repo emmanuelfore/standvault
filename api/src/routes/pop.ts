@@ -17,6 +17,16 @@ router.post('/:submission_id/approve', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADM
   }
 });
 
+router.get('/:submission_id/proof-status', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+  try {
+    const submission = await PopService.getSubmission(req.params.submission_id);
+    await PopService.validateProofFile(submission.file_url);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/:submission_id/reject', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({ reason: z.string().min(1) });

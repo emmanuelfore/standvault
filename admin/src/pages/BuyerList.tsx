@@ -8,15 +8,14 @@ import {
   Printer,
   CreditCard,
   User,
-  Download,
-  FileDown
+  Download
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useProject } from '../contexts/ProjectContext';
 
 import AddBuyerModal from '../components/AddBuyerModal';
@@ -93,11 +92,12 @@ const BuyerListSummary = ({ buyers }: { buyers: Buyer[] }) => {
 };
 
 const BuyerList = () => {
+  const [searchParams] = useSearchParams();
   const [buyers, setBuyers] = useState<Buyer[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('ALL');
-  const [arrearsFilter, setArrearsFilter] = useState('ALL');
+  const [arrearsFilter, setArrearsFilter] = useState(searchParams.get('arrears') || 'ALL');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedBuyerForPayment, setSelectedBuyerForPayment] = useState<Buyer | null>(null);
@@ -149,24 +149,6 @@ const BuyerList = () => {
       ]),
     });
     doc.save(`Purchasers_Export_${new Date().toISOString().split('T')[0]}.pdf`);
-  };
-
-  const handleExportCSV = () => {
-    const rows = [
-      ['Name', 'Stand #', 'Email', 'Status', 'Arrears'],
-      ...filteredBuyers.map(b => [
-        `${b.first_name} ${b.last_name}`,
-        b.stand?.stand_number,
-        b.user?.email,
-        b.payment_status,
-        b.arrears_status ? 'YES' : 'NO'
-      ])
-    ];
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.join(',')).join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `purchasers_export.csv`;
-    link.click();
   };
 
   const filteredBuyers = useMemo(() => {
@@ -268,13 +250,6 @@ const BuyerList = () => {
           >
             <Download size={16} />
             Excel
-          </button>
-          <button 
-            onClick={handleExportCSV}
-            className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all"
-          >
-            <FileDown size={16} />
-            CSV
           </button>
           <button 
             onClick={() => window.print()}
@@ -419,7 +394,7 @@ const BuyerList = () => {
                       "px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border",
                       getPaymentStatusClass(buyer.payment_status)
                     )}>
-                      {buyer.payment_status.replaceAll('_', ' ')}
+                      {String(buyer.payment_status ?? 'UNKNOWN').replaceAll('_', ' ')}
                     </span>
                   </td>
                   <td className="px-6 py-4">

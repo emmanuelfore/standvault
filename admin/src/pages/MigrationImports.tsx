@@ -11,8 +11,6 @@ import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useProject } from '../contexts/ProjectContext';
 
-type FileKey = 'stands_csv' | 'purchasers_csv' | 'ledger_csv';
-
 type ImportIssue = {
   level: 'error' | 'warning';
   section: 'stands' | 'purchasers' | 'ledger';
@@ -21,60 +19,11 @@ type ImportIssue = {
   message: string;
 };
 
-const fileLabels: Record<FileKey, { title: string; description: string }> = {
-  stands_csv: {
-    title: 'Stands CSV',
-    description: 'Import available, reserved, sold, and allocated stands for the selected project.'
-  },
-  purchasers_csv: {
-    title: 'Purchasers CSV',
-    description: 'Import purchaser details and stand allocations.'
-  },
-  ledger_csv: {
-    title: 'Ledger CSV',
-    description: 'Import payments, charges, penalties, and reversals as historical ledger entries.'
-  }
-};
-
-const sampleCsvTemplates: Record<FileKey, { filename: string; content: string }> = {
-  stands_csv: {
-    filename: 'stands_template.csv',
-    content: [
-      'project_name,stand_number,size_sqm,price_per_sqm,status',
-      'Sunset Estate,A-101,300,45.00,AVAILABLE'
-    ].join('\n')
-  },
-  purchasers_csv: {
-    filename: 'purchasers_template.csv',
-    content: [
-      'project_name,stand_number,first_name,last_name,email,phone_number,id_number,allocation_date,legacy_customer_code,total_contract_price,payment_plan_months,monthly_instalment,deposit_amount',
-      'Sunset Estate,A-101,John,Doe,john@example.com,+263771234567,12-345678-A-12,2025-11-01,CUST-001,13500.00,12,1000.00,1500.00'
-    ].join('\n')
-  },
-  ledger_csv: {
-    filename: 'ledger_template.csv',
-    content: [
-      'project_name,stand_number,purchaser_email,entry_type,amount,effective_date,description,is_verified,reference_number',
-      'Sunset Estate,A-101,john@example.com,CHARGE,12000.00,2025-11-01,Opening contract balance,TRUE,OPEN-001',
-      'Sunset Estate,A-101,john@example.com,PAYMENT,500.00,2025-12-05,Deposit paid,TRUE,RCPT-1001'
-    ].join('\n')
-  }
-};
-
 const MigrationImports = () => {
   const navigate = useNavigate();
   const { selectedProject } = useProject();
   const resultsRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRefs = useRef<Record<FileKey, HTMLInputElement | null>>({
-    stands_csv: null,
-    purchasers_csv: null,
-    ledger_csv: null
-  });
-  const [files, setFiles] = useState<Record<FileKey, { name: string; content: string }>>({
-    stands_csv: { name: '', content: '' },
-    purchasers_csv: { name: '', content: '' },
-    ledger_csv: { name: '', content: '' }
-  });
+  const [masterFile, setMasterFile] = useState<File | null>(null);
   const [validating, setValidating] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [report, setReport] = useState<any>(null);
@@ -82,61 +31,39 @@ const MigrationImports = () => {
   const [error, setError] = useState('');
   const [hasValidated, setHasValidated] = useState(false);
 
-  const payload = useMemo(() => ({
-    project_id: selectedProject?.id || '',
-    stands_csv: files.stands_csv.content || undefined,
-    purchasers_csv: files.purchasers_csv.content || undefined,
-    ledger_csv: files.ledger_csv.content || undefined
-  }), [files, selectedProject]);
+  const hasFiles = !!masterFile;
 
-  const hasFiles = Object.values(files).some((file) => file.content.trim());
-
-  const handleFileChange = async (key: FileKey, file?: File) => {
+  const handleFileChange = (file?: File) => {
     if (!file) return;
-    const content = await file.text();
-    setFiles((current) => ({
-      ...current,
-      [key]: {
-        name: file.name,
-        content
-      }
-    }));
+    setMasterFile(file);
     setReport(null);
     setCommitResult(null);
     setHasValidated(false);
   };
 
   const handleDownloadTemplate = async () => {
-    const response = await api.get('/migration/template', {
-      responseType: 'blob'
-    });
-    const blob = new Blob([response.data], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `migration_template_${selectedProject?.name || 'project'}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
-  };
-
-  const handleDownloadCsvTemplate = (key: FileKey) => {
-    const template = sampleCsvTemplates[key];
-    const blob = new Blob([template.content], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = template.filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
+    try {
+      setError('');
+      const response = await api.get('/migration/template', {
+        responseType: 'blob'
+      });
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `migration_template_${selectedProject?.name || 'project'}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Template download failed. Please try again.');
+    }
   };
 
   const getInviteBaseUrl = () => {
-    const { protocol, hostname } = window.location;
-    return `${protocol}//${hostname}:5174/set-password`;
+    return `${window.location.origin}${import.meta.env.BASE_URL}set-password`;
   };
 
   const scrollToResults = () => {
@@ -146,13 +73,18 @@ const MigrationImports = () => {
   };
 
   const handleValidate = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject || !masterFile) return;
     setValidating(true);
     setError('');
     setCommitResult(null);
     setHasValidated(false);
     try {
-      const response = await api.post('/migration/validate', payload);
+      const formData = new FormData();
+      formData.append('file', masterFile);
+      formData.append('project_id', selectedProject.id);
+
+      // Browser sets the multipart boundary automatically.
+      const response = await api.post('/migration/upload', formData);
       setReport(response.data);
       setHasValidated(true);
       scrollToResults();
@@ -167,14 +99,17 @@ const MigrationImports = () => {
   };
 
   const handleCommit = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject || !masterFile) return;
     setCommitting(true);
     setError('');
     try {
-      const response = await api.post('/migration/commit', {
-        ...payload,
-        invite_base_url: getInviteBaseUrl()
-      });
+      const formData = new FormData();
+      formData.append('file', masterFile);
+      formData.append('project_id', selectedProject.id);
+      formData.append('invite_base_url', getInviteBaseUrl());
+
+      // Browser sets the multipart boundary automatically.
+      const response = await api.post('/migration/commit-upload', formData);
       setCommitResult(response.data);
       setReport((current: any) => current || response.data);
       scrollToResults();
@@ -235,54 +170,66 @@ const MigrationImports = () => {
         </div>
       ) : (
         <>
-          <div className="glass rounded-2xl p-5 border border-white/10">
-            <p className="text-[11px] font-black uppercase tracking-[0.24em] text-secondary-500">Selected Project</p>
-            <h2 className="text-xl font-bold mt-2">{selectedProject.name}</h2>
-            <p className="text-secondary-400 mt-1 text-sm">Load the three CSVs, run a dry run, then commit once the report is clean.</p>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            {(Object.keys(fileLabels) as FileKey[]).map((key) => (
-              <div key={key} className="glass rounded-2xl p-4 border border-white/10 flex flex-col gap-3 hover:border-primary-500/40 transition-all">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-primary-600/15 text-primary-400 flex items-center justify-center shrink-0">
-                    <FileSpreadsheet size={18} />
-                  </div>
-                  <div className="flex-1">
-                    <h3 className="font-bold text-sm">{fileLabels[key].title}</h3>
-                    <p className="text-xs text-secondary-400 mt-1 leading-5">{fileLabels[key].description}</p>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        handleDownloadCsvTemplate(key);
-                      }}
-                      className="mt-2 inline-flex items-center gap-2 text-[11px] font-bold text-primary-400 hover:text-primary-300"
-                    >
-                      <Download size={14} />
-                      Download sample CSV
-                    </button>
-                  </div>
+          <div className="grid grid-cols-1 gap-6">
+            <div className="glass rounded-2xl p-6 border border-white/10 flex flex-col gap-4 hover:border-primary-500/40 transition-all group">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-primary-600/15 text-primary-400 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+                  <FileSpreadsheet size={24} />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => fileInputRefs.current[key]?.click()}
-                  className="rounded-2xl border border-dashed border-white/10 bg-secondary-950/40 px-4 py-3 text-sm text-secondary-400 text-left hover:border-primary-500/40 hover:text-white transition-all"
-                >
-                  {files[key].name ? `Loaded: ${files[key].name}` : 'Choose a CSV file'}
-                </button>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  className="hidden"
-                  ref={(node) => {
-                    fileInputRefs.current[key] = node;
-                  }}
-                  onChange={(event) => handleFileChange(key, event.target.files?.[0])}
-                />
+                <div className="flex-1">
+                  <h3 className="text-lg font-bold">Master Migration Excel File</h3>
+                  <p className="text-secondary-400 mt-1 leading-relaxed">
+                    Upload the comprehensive Excel template containing all three sheets: 
+                    <span className="text-white mx-1 font-semibold">stands</span>, 
+                    <span className="text-white mx-1 font-semibold">purchasers</span>, and 
+                    <span className="text-white mx-1 font-semibold">ledger</span> history.
+                  </p>
+                </div>
               </div>
-            ))}
+              
+              <div 
+                onClick={() => document.getElementById('master-upload')?.click()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  handleFileChange(event.dataTransfer.files?.[0]);
+                }}
+                onDragOver={(event) => event.preventDefault()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    document.getElementById('master-upload')?.click();
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                aria-label="Upload migration Excel file"
+                className="mt-2 cursor-pointer rounded-2xl border-2 border-dashed border-white/10 bg-secondary-950/40 p-12 text-center hover:border-primary-500/40 hover:bg-primary-500/5 transition-all focus:outline-none focus:border-primary-500/60"
+              >
+                <div className="flex flex-col items-center gap-3">
+                  <Upload className="text-secondary-500 group-hover:text-primary-400 transition-colors" size={32} />
+                  <div className="text-secondary-300">
+                    {masterFile ? (
+                      <span className="text-primary-400 font-bold">{masterFile.name}</span>
+                    ) : (
+                      <span>Click or drag to upload the <span className="font-bold">.xlsx</span> migration file</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-secondary-500 italic">Excel Workbooks only (*.xlsx)</p>
+                </div>
+              </div>
+
+              <input
+                id="master-upload"
+                type="file"
+                accept=".xlsx"
+                className="hidden"
+                onChange={(event) => {
+                  handleFileChange(event.target.files?.[0]);
+                  // Reset so re-selecting the same file still fires onChange.
+                  event.target.value = '';
+                }}
+              />
+            </div>
           </div>
 
           <div className="glass rounded-2xl p-5 border border-white/10 flex flex-col gap-4">

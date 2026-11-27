@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.supabaseProjectUrl = exports.supabaseAdmin = exports.supabasePublic = void 0;
 const supabase_js_1 = require("@supabase/supabase-js");
-const supabaseUrl = process.env.SUPABASE_URL || 'https://bvocwvjfwademjorwzne.supabase.co';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://nketkjsouszbwytrsbts.supabase.co';
 const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || '';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 if (!supabaseAnonKey || !supabaseServiceRoleKey) {

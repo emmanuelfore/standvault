@@ -2,7 +2,7 @@ import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import pg from 'pg'
-import bcrypt from 'bcrypt'
+import bcrypt from 'bcryptjs'
 
 const pool = new pg.Pool({ 
   user: process.env.DB_USER,

@@ -3,6 +3,23 @@ import { authMiddleware } from '../middlewares/auth';
 import { requireRole } from '../middlewares/rbac';
 import { MigrationService } from '../services/migration.services';
 import { z } from 'zod';
+import multer from 'multer';
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB cap: unbounded in-memory uploads are a DoS vector
+  fileFilter: (_req, file, cb) => {
+    const name = (file.originalname || '').toLowerCase();
+    const mime = file.mimetype || '';
+    const looksXlsx =
+      name.endsWith('.xlsx') ||
+      mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (!looksXlsx) {
+      return cb(new Error('Only .xlsx migration workbooks are accepted.') as any);
+    }
+    cb(null, true);
+  }
+});
 
 const router = Router();
 
@@ -33,6 +50,27 @@ router.post('/validate', async (req, res, next) => {
   }
 });
 
+router.post('/upload', upload.single('file'), async (req: any, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+    const projectId = req.body.project_id;
+    if (!projectId) {
+      return res.status(400).json({ error: 'project_id is required' });
+    }
+
+    const data = MigrationService.processExcelFile(req.file.buffer);
+    const report = await MigrationService.validateStructuredImport({
+      ...data,
+      project_id: projectId
+    });
+    res.json(report);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/commit', async (req: any, res, next) => {
   try {
     const schema = importSchema.extend({
@@ -42,6 +80,41 @@ router.post('/commit', async (req: any, res, next) => {
     const result = await MigrationService.commitStructuredImport(parsed, req.user.userId, {
       inviteBaseUrl: parsed.invite_base_url
     });
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/commit-upload', upload.single('file'), async (req: any, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+    const projectId = req.body.project_id;
+    const rawInviteBaseUrl = req.body.invite_base_url;
+    if (!projectId) {
+      return res.status(400).json({ error: 'project_id is required' });
+    }
+    if (rawInviteBaseUrl !== undefined) {
+      const urlCheck = z.string().url().safeParse(rawInviteBaseUrl);
+      if (!urlCheck.success) {
+        return res.status(400).json({ error: 'invite_base_url must be a valid URL' });
+      }
+    }
+    const inviteBaseUrl: string | undefined = rawInviteBaseUrl;
+
+    const data = MigrationService.processExcelFile(req.file.buffer);
+    const result = await MigrationService.commitStructuredImport(
+      {
+        ...data,
+        project_id: projectId
+      },
+      req.user.userId,
+      {
+        inviteBaseUrl
+      }
+    );
     res.status(201).json(result);
   } catch (err) {
     next(err);

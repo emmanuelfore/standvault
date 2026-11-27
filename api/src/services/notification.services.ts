@@ -20,6 +20,14 @@ export class NotificationService {
     });
   }
 
+  static async markAllAsRead(buyerId: string) {
+    const result = await prisma.notifications.updateMany({
+      where: { buyer_id: buyerId, is_read: false },
+      data: { is_read: true }
+    });
+    return { marked: result.count };
+  }
+
   static async getProjectAnnouncements(projectId: string) {
     // We want only unique announcements (not one for every buyer)
     // Or we can just return all and distinct by title/message/created_at

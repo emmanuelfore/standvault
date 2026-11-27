@@ -27,7 +27,15 @@ class ScheduleService {
     static calculateScheduleData(config, stand, options = {}) {
         const { startDate = new Date(), customInstalments, customDepositAmount } = options;
         const principal = new Decimal(stand.size_sqm).mul(stand.price_per_sqm);
-        const depositAmount = customDepositAmount || principal.mul(config.deposit_pct).div(100);
+        let depositAmount = customDepositAmount;
+        if (!depositAmount) {
+            if (config.deposit_type === 'FIXED' && config.deposit_amount) {
+                depositAmount = new Decimal(config.deposit_amount);
+            }
+            else {
+                depositAmount = principal.mul(config.deposit_pct).div(100);
+            }
+        }
         const amountToFinance = principal.sub(depositAmount);
         const numberOfInstalments = customInstalments || config.instalments_max;
         const interestRateDec = new Decimal(config.interest_rate).div(100);
@@ -121,11 +129,19 @@ class ScheduleService {
         if (!config || !stand)
             throw new Error('Missing config or stand');
         const { periods } = this.calculateScheduleData(config, stand, options);
+        // Version monotonically per buyer: regenerations supersede instead of
+        // colliding on a hardcoded v1 (unique buyer_id+version constraint).
+        const latest = await tx.instalment_schedules.findFirst({
+            where: { buyer_id: buyerId },
+            orderBy: { version: 'desc' },
+            select: { version: true }
+        });
+        const nextVersion = (latest?.version ?? 0) + 1;
         // Create Schedule
         const schedule = await tx.instalment_schedules.create({
             data: {
                 buyer_id: buyerId,
-                version: 1,
+                version: nextVersion,
                 status: client_1.ScheduleStatus.ACTIVE,
                 periods: {
                     create: periods.map(p => ({
@@ -140,7 +156,7 @@ class ScheduleService {
         });
         // Automatically record the deposit as PAID if it hasn't been recorded yet
         const { depositAmount } = this.calculateScheduleData(config, stand, options);
-        if (depositAmount.greaterThan(0)) {
+        if (depositAmount.greaterThan(0) && !options.skipDepositEntry) {
             await tx.ledger_entries.create({
                 data: {
                     buyer_id: buyerId,
@@ -294,7 +310,10 @@ class ScheduleService {
         // 2. Fetch periods in order
         const schedule = await tx.instalment_schedules.findFirst({
             where: { buyer_id: buyerId, status: client_1.ScheduleStatus.ACTIVE },
-            include: { periods: { orderBy: { period_number: 'asc' } } }
+            include: {
+                buyer: { include: { stand: true, config: true } },
+                periods: { orderBy: { period_number: 'asc' } }
+            }
         });
         if (!schedule)
             return;

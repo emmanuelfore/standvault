@@ -9,11 +9,11 @@ const router = (0, express_1.Router)();
 router.post('/login', async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
-            email: zod_1.z.string().email(),
+            identifier: zod_1.z.string(),
             password: zod_1.z.string()
         });
         const parsed = schema.parse(req.body);
-        const result = await auth_services_1.AuthService.login(parsed.email, parsed.password);
+        const result = await auth_services_1.AuthService.login(parsed.identifier, parsed.password);
         res.json(result);
     }
     catch (error) {

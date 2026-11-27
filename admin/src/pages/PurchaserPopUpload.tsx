@@ -10,34 +10,57 @@ const PurchaserPopUpload = () => {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState('BANK_TRANSFER');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!file || !user?.buyerId) return;
+    setError('');
+    if (!user?.buyerId) {
+      setError('Your account is not linked to a buyer profile yet. Please contact support.');
+      return;
+    }
+    if (!file) {
+      setError('Please choose a proof document to upload.');
+      return;
+    }
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError('Please enter a valid payment amount.');
+      return;
+    }
+    const parsedDate = date ? new Date(date) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+      setError('Please choose a valid payment date.');
+      return;
+    }
 
     setLoading(true);
-    setError('');
 
     try {
       const formData = new FormData();
       formData.append('file', file);
 
-      const uploadRes = await api.post('/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
+      // Browser sets the multipart boundary automatically.
+      const uploadRes = await api.post('/upload', formData);
+
+      const fileUrl = uploadRes.data?.url;
+      if (!fileUrl) {
+        throw new Error('Upload did not return a file URL.');
+      }
 
       await api.post(`/buyers/${user.buyerId}/pop`, {
-        amount: Number(amount),
-        payment_date: new Date(date).toISOString(),
-        file_url: uploadRes.data.url
+        amount: parsedAmount,
+        payment_date: parsedDate.toISOString(),
+        file_url: fileUrl,
+        payment_method: paymentMethod
       });
 
       setSuccess(true);
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to submit proof of payment. Please try again.');
+      setError(err.response?.data?.error || err.message || 'Failed to submit proof of payment. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -55,7 +78,7 @@ const PurchaserPopUpload = () => {
             Your proof of payment has been queued for review. You will see it reflected after verification.
           </p>
         </div>
-        <Link to="/" className="mt-4 px-8 py-3 bg-secondary-900 border border-white/10 rounded-2xl font-bold hover:bg-white/5 transition-all">
+        <Link to="/app" className="mt-4 px-8 py-3 bg-secondary-900 border border-white/10 rounded-2xl font-bold hover:bg-white/5 transition-all">
           Back to Dashboard
         </Link>
       </div>
@@ -65,7 +88,7 @@ const PurchaserPopUpload = () => {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 max-w-6xl mx-auto">
       <div className="flex flex-col gap-8">
-        <Link to="/" className="flex items-center gap-2 text-secondary-400 hover:text-white transition-colors w-fit">
+        <Link to="/app" className="flex items-center gap-2 text-secondary-400 hover:text-white transition-colors w-fit">
           <ArrowLeft size={18} />
           <span className="text-sm font-medium">Back to Dashboard</span>
         </Link>
@@ -119,6 +142,27 @@ const PurchaserPopUpload = () => {
           </div>
 
           <div className="flex flex-col gap-2">
+            <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Payment Method</label>
+            <div className="flex flex-wrap gap-2">
+              {['CASH', 'BANK_TRANSFER', 'ZIPIT', 'BANK_DEPOSIT', 'RTGS', 'ECOCASH'].map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() => setPaymentMethod(method)}
+                  className={cn(
+                    'px-4 py-2.5 rounded-xl text-xs font-black tracking-wide border transition-all',
+                    paymentMethod === method
+                      ? 'bg-primary-600 border-primary-500 text-white'
+                      : 'bg-white/5 border-white/10 text-secondary-400 hover:bg-white/10'
+                  )}
+                >
+                  {method.replaceAll('_', ' ')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
             <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Proof Document</label>
             <div
               className={cn(
@@ -128,8 +172,18 @@ const PurchaserPopUpload = () => {
             >
               <input
                 type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.heic,.heif"
                 className="absolute inset-0 opacity-0 cursor-pointer"
-                onChange={(event) => setFile(event.target.files?.[0] || null)}
+                onChange={(event) => {
+                  const picked = event.target.files?.[0] || null;
+                  if (picked && picked.size > 5 * 1024 * 1024) {
+                    setError('File must be 5MB or smaller (PDF, JPG, PNG, HEIC).');
+                    event.target.value = '';
+                    return;
+                  }
+                  setError('');
+                  setFile(picked);
+                }}
               />
               {file ? (
                 <div className="flex flex-col items-center gap-2">

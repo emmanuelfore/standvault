@@ -97,29 +97,6 @@ const StandManagement = () => {
     }
   };
 
-  const exportStandCsv = () => {
-    const rows = [
-      ['Stand Number', 'Size', 'Base Price', 'Status'],
-      ...filteredStands.map((stand) => [
-        stand.stand_number,
-        String(Math.round(stand.size_sqm)),
-        String(Math.round(stand.size_sqm) * stand.price_per_sqm),
-        stand.status
-      ])
-    ];
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      rows
-        .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-        .join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `stands_${selectedProject?.name || 'project'}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
   const exportStandExcel = () => {
     const tableHtml = `
       <table>
@@ -152,6 +129,16 @@ const StandManagement = () => {
     const printWindow = window.open('', '_blank', 'width=1000,height=700');
     if (!printWindow) return;
 
+    // Escape interpolated values: stand numbers are user-influenced and
+    // document.write would otherwise allow stored HTML/JS injection.
+    const escapeHtml = (value: unknown) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     printWindow.document.write(`
       <html>
         <head><title>Stand Management</title></head>
@@ -163,10 +150,10 @@ const StandManagement = () => {
               .map(
                 (stand) => `
               <tr>
-                <td>${stand.stand_number}</td>
-                <td>${Math.round(stand.size_sqm)} m²</td>
-                <td>${(Math.round(stand.size_sqm) * stand.price_per_sqm).toLocaleString()}</td>
-                <td>${stand.status}</td>
+                <td>${escapeHtml(stand.stand_number)}</td>
+                <td>${escapeHtml(Math.round(stand.size_sqm))} m²</td>
+                <td>${escapeHtml((Math.round(stand.size_sqm) * stand.price_per_sqm).toLocaleString())}</td>
+                <td>${escapeHtml(stand.status)}</td>
               </tr>
             `
               )
@@ -201,13 +188,6 @@ const StandManagement = () => {
           >
             <Download size={16} />
             Excel
-          </button>
-          <button
-            onClick={exportStandCsv}
-            className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all"
-          >
-            <Download size={16} />
-            CSV
           </button>
           <button
             onClick={() => setIsImportModalOpen(true)}
@@ -394,7 +374,7 @@ const StandManagement = () => {
                 )}
               >
                 <span className="text-xs font-bold text-secondary-500 group-hover:text-secondary-300">Stand</span>
-                <span className="text-xl font-black italic">{stand.stand_number.split('-')[1]}</span>
+                <span className="text-xl font-black italic">{stand.stand_number?.split('-')[1] ?? stand.stand_number}</span>
                 <div className={cn('w-2 h-2 rounded-full', getStatusColor(stand.status))}></div>
               </div>
             ))}

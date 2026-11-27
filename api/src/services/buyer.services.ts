@@ -5,6 +5,7 @@ import { supabaseAdmin, supabasePublic } from '../lib/supabase';
 import { ScheduleService } from './schedule.services';
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { ValidationUtils } from '../utils/validation.utils';
 
 export class BuyerService {
   private static async ensureBuyerPortalAccess(email: string, password = 'password123') {
@@ -97,6 +98,19 @@ export class BuyerService {
       stand_id, first_name, last_name, email, id_number, phone_number, allocation_date,
       total_contract_price, payment_plan_months, monthly_instalment, deposit_amount, legacy_customer_code
     } = data;
+
+    if (!ValidationUtils.isValidEmail(email)) {
+      throw { status: 400, message: 'Invalid email address format' };
+    }
+
+    if (id_number && !ValidationUtils.isValidNationalId(id_number)) {
+      throw { status: 400, message: 'Invalid National ID format (Expected: 12-345678A12)' };
+    }
+
+    if (phone_number && !ValidationUtils.isValidPhoneNumber(phone_number)) {
+      throw { status: 400, message: 'Invalid Phone Number format (Expected: +2637... or 07...)' };
+    }
+
     const normalizedEmail = email.toLowerCase();
 
     const currentConfig = await prisma.project_configs.findFirst({
