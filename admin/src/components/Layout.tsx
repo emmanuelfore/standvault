@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import ProjectActionsBell from './ProjectActionsBell';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import {
   Bell,
+  BarChart3,
   Building2,
   Calendar,
   ChevronDown,
@@ -53,6 +55,29 @@ export const Layout = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { selectedProject, projects, selectProject } = useProject();
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenu = useRef<HTMLDivElement>(null);
+  const accountButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !accountMenu.current?.contains(event.target)) setAccountMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+        accountButton.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [accountMenuOpen]);
+
   const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
@@ -81,6 +106,7 @@ export const Layout = () => {
   const isBuyer = user?.role === 'BUYER';
 
   const adminMenuItems: SidebarItem[] = [
+    ...(user?.role === 'SYSTEM_ADMIN' ? [{ icon: BarChart3, label: 'Owner dashboard', href: '/owner' }] : []),
     { icon: LayoutDashboard, label: 'Dashboard', href: '/app' },
     { icon: Users, label: 'Purchases & Allocations', href: '/buyers' },
     { icon: KeyRound, label: 'Buyer Accounts', href: '/buyer-accounts' },
@@ -89,6 +115,7 @@ export const Layout = () => {
     { icon: Zap, label: 'Apply Fees', href: '/additional-fees' },
     { icon: Map, label: 'Stands', href: '/stands' },
     { icon: ClipboardCheck, label: 'Proof of Payment', href: '/pop-queue' },
+    { icon: FileText, label: 'Reports', href: '/reports' },
     { icon: Megaphone, label: 'Announcements', href: '/announcements' },
     { icon: Upload, label: 'Migration', href: '/migration' }
   ];
@@ -117,7 +144,7 @@ export const Layout = () => {
   const normalizedPath = location.pathname.replace(/^\/admin/, '') || '/';
   const isLinkActive = (href: string) =>
     normalizedPath === href || (href !== '/app' && normalizedPath.startsWith(href));
-  const logoUrl = `${import.meta.env.BASE_URL}logo.png`;
+  const logoUrl = `${import.meta.env.BASE_URL}standvault-on-dark.svg`;
 
   const headerTitle = isBuyer ? 'Purchaser Account' : 'Project Operations';
   const headerSubtitle = isBuyer
@@ -128,7 +155,7 @@ export const Layout = () => {
     <div className="flex min-h-screen bg-secondary-950 text-secondary-50">
       <aside className="w-64 border-r border-white/10 p-6 flex flex-col gap-8 glass sticky top-0 h-screen shrink-0 print:hidden">
         <div className="flex items-center gap-3 px-2">
-          <img src={logoUrl} alt="StandVault" className="w-10 h-10 rounded-xl object-cover shadow-lg shadow-primary-600/30" />
+          <img src={logoUrl} alt="StandVault" className="w-10 h-10 rounded-xl object-contain" />
           <div>
             <span className="text-xl font-bold bg-gradient-to-r from-white to-secondary-400 bg-clip-text text-transparent">
               StandVault
@@ -225,8 +252,9 @@ export const Layout = () => {
           </div>
 
           <div className="flex items-center gap-6">
-            <button 
-              onClick={() => navigate(isBuyer ? '/account/updates' : '/announcements')}
+            {isBuyer ? <button 
+              onClick={() => navigate('/account/updates')}
+              aria-label="Buyer notifications"
               className="relative p-2 text-secondary-400 hover:text-white transition-colors"
             >
               <Bell size={22} />
@@ -235,23 +263,37 @@ export const Layout = () => {
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
-            </button>
-            <div className="flex items-center gap-3 pl-6 border-l border-white/10">
+            </button> : <ProjectActionsBell projectId={selectedProject?.id} />}
+            <div ref={accountMenu} className="relative flex items-center gap-3 pl-6 border-l border-white/10">
               <div className="text-right hidden sm:block">
                 <p className="text-sm font-semibold">{user?.email || 'Guest'}</p>
                 <p className="text-xs text-secondary-500">
                   {isBuyer ? 'Purchaser' : user?.role?.replace('_', ' ') || 'User'}
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-white font-bold shadow-lg shadow-primary-600/20">
+              <button ref={accountButton} type="button" aria-label="Account options" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((open) => !open)} className="w-10 h-10 rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-400 bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-white font-bold shadow-lg shadow-primary-600/20">
                 {user ? getInitials(user.email) : <User size={16} />}
-              </div>
+              </button>
+              {accountMenuOpen && (
+                <div className="absolute right-0 top-full z-50 mt-3 w-44 rounded-xl border border-white/10 bg-secondary-900 p-1.5 shadow-xl">
+                  {!isBuyer && (
+                    <Link to="/settings" onClick={() => setAccountMenuOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-secondary-200 hover:bg-white/10">
+                      <Settings size={16} aria-hidden="true" /> Settings
+                    </Link>
+                  )}
+                  <button type="button" onClick={() => { setAccountMenuOpen(false); void handleLogout(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm text-secondary-200 hover:bg-white/10">
+                    <LogOut size={16} aria-hidden="true" /> Sign out
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
         <div className="p-8 animate-in print:p-0">
-          <Outlet />
+          <Suspense fallback={<p role="status" className="text-sm text-secondary-400">Loading page…</p>}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>

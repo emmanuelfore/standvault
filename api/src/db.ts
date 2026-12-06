@@ -1,9 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
-import dotenv from 'dotenv';
-
-dotenv.config();
+import './load-env';
 
 const pool = new pg.Pool({ 
   user: process.env.DB_USER,
@@ -11,9 +9,9 @@ const pool = new pg.Pool({
   database: process.env.DB_NAME,
   password: process.env.DB_PASS,
   port: Number(process.env.DB_PORT),
-  ssl: {
-    rejectUnauthorized: false
-  }
+  ssl: process.env.DB_SSL === 'disable'
+    ? false
+    : { rejectUnauthorized: false }
 });
 
 const adapter = new PrismaPg(pool);

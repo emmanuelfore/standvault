@@ -1,46 +1,39 @@
-import 'dotenv/config'
-import { PrismaClient } from '@prisma/client'
-import { PrismaPg } from '@prisma/adapter-pg'
-import pg from 'pg'
 import bcrypt from 'bcryptjs'
-
-const pool = new pg.Pool({ 
-  user: process.env.DB_USER,
-  host: process.env.DB_HOST,
-  database: process.env.DB_NAME,
-  password: process.env.DB_PASS,
-  port: Number(process.env.DB_PORT),
-  ssl: {
-    rejectUnauthorized: false
-  }
-})
-
-const adapter = new PrismaPg(pool)
-const prisma = new PrismaClient({ adapter })
+import { z } from 'zod'
+import { prisma } from '../src/db'
 
 async function main() {
-  const adminEmail = 'admin@standvault.com'
-  const adminPassword = 'adminpassword'
-  
+  const adminEmail = process.env.STANDVAULT_ADMIN_EMAIL?.trim().toLowerCase()
+  const adminPassword = process.env.STANDVAULT_ADMIN_PASSWORD
+
+  if (!z.email().safeParse(adminEmail).success || !adminEmail) {
+    throw new Error('Set STANDVAULT_ADMIN_EMAIL to a valid email address.')
+  }
+
   const existingAdmin = await prisma.users.findUnique({
     where: { email: adminEmail }
   })
 
-  if (!existingAdmin) {
-    const password_hash = await bcrypt.hash(adminPassword, 12)
-    await prisma.users.create({
-      data: {
-        email: adminEmail,
-        password_hash,
-        role: 'SYSTEM_ADMIN'
-      }
-    })
-    console.log('✅ Default admin user created')
-    console.log(`Email: ${adminEmail}`)
-    console.log(`Password: ${adminPassword}`)
-  } else {
-    console.log('ℹ️ Admin user already exists')
+  if (existingAdmin) {
+    if (existingAdmin.role !== 'SYSTEM_ADMIN') {
+      throw new Error('An account with this email already exists with a different role.')
+    }
+    console.log('System admin already exists.')
+    return
   }
+
+  if (!adminPassword || adminPassword.length < 12 || bcrypt.truncates(adminPassword)) {
+    throw new Error('Set STANDVAULT_ADMIN_PASSWORD to at least 12 characters and at most 72 UTF-8 bytes.')
+  }
+
+  await prisma.users.create({
+    data: {
+      email: adminEmail,
+      password_hash: await bcrypt.hash(adminPassword, 12),
+      role: 'SYSTEM_ADMIN'
+    }
+  })
+  console.log('System admin created.')
 }
 
 main()
@@ -50,5 +43,4 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect()
-    await pool.end()
   })

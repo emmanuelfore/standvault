@@ -1,4 +1,6 @@
 node_modules
+.env.local
+.standvault-known-hosts
 dist/
 *.tsbuildinfo
 uploads/

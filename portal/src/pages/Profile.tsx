@@ -27,7 +27,7 @@ const Profile = () => {
     }
     const load = async () => {
       try {
-        const response = await api.get(`/buyers/${buyerId}`);
+        const response = await api.get(`/buyers/${buyerId}`, { params: { includeSchedule: false } });
         const buyer = response.data;
         setFirstName(buyer?.first_name || '');
         setLastName(buyer?.last_name || '');
@@ -66,15 +66,19 @@ const Profile = () => {
 
   const changePassword = async () => {
     if (!newPassword) {
-      setError('Please enter a new password');
+      setError('Please enter a new password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      setError('Use a password that fits within 72 UTF-8 bytes.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters');
+      setError('Passwords do not match.');
       return;
     }
     setPasswordSaving(true);

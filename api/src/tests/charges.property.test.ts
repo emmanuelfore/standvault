@@ -51,7 +51,7 @@ describe('Additional Charges & Breakdown Property Tests', () => {
                 data: expect.arrayContaining([
                    expect.objectContaining({
                       buyer_id: expect.stringMatching(/buyer-\d+/),
-                      type: 'CHARGE_ADDED'
+                      type: 'FEE_ADDED'
                    })
                 ])
              })
@@ -108,7 +108,7 @@ describe('Additional Charges & Breakdown Property Tests', () => {
     );
   });
 
-  it('Property 16: Additional charge triggers schedule recalculation with admin gate', async () => {
+  it('Property 16: Additional charge creates a verified FEE ledger entry and buyer notification', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.record({
@@ -118,26 +118,28 @@ describe('Additional Charges & Breakdown Property Tests', () => {
         }),
         fc.string({ minLength: 1 }), // buyer Id
         fc.string({ minLength: 1 }), // user Id
-        fc.integer({ min: 1, max: 10 }), // version
-        async (payload, buyerId, userId, version) => {
+        async (payload, buyerId, userId) => {
           vi.clearAllMocks();
-          
-          vi.mocked(prisma.instalment_schedules.findFirst).mockResolvedValue({
-            id: 'sched-1',
-             buyer_id: buyerId,
-            version
-          } as any);
 
           await LedgerService.addCharge(buyerId, payload, userId);
 
-          expect(prisma.instalment_schedules.create).toHaveBeenCalledWith(
-             expect.objectContaining({
-                data: expect.objectContaining({
-                   buyer_id: buyerId,
-                   version: version + 1,
-                   status: 'PENDING_APPROVAL'
-                })
-             })
+          expect(prisma.ledger_entries.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({
+                buyer: { connect: { id: buyerId } },
+                entry_type: 'FEE',
+                amount: payload.amount,
+                is_verified: true
+              })
+            })
+          );
+          expect(prisma.notifications.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({
+                buyer_id: buyerId,
+                type: 'FEE_ADDED'
+              })
+            })
           );
         }
       ),

@@ -103,7 +103,7 @@ export const Field = ({ children, className }: { children: React.ReactNode; clas
 );
 
 export const inputClass =
-  'w-full rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3.5 text-[15px] font-semibold text-white outline-none transition placeholder:text-slate-600 focus:border-teal-500/50';
+  'w-full rounded-xl border border-white/15 bg-slate-900/80 px-4 py-3.5 text-[15px] font-semibold text-white outline-none transition placeholder:text-slate-400 focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20';
 
 export const chipClass =
   'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[9px] font-black uppercase tracking-wider';

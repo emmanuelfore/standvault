@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { 
   User, 
   Shield, 
@@ -30,6 +31,11 @@ const Settings = () => {
       <div>
         <h1 className="text-3xl font-bold">Settings</h1>
         <p className="text-secondary-400 mt-1">Manage your account preferences and system configurations.</p>
+        {user?.role === 'SYSTEM_ADMIN' && (
+          <Link to="/settings/admin-users" className="mt-4 inline-flex rounded-xl bg-primary-600 px-4 py-2 text-sm font-bold text-white hover:bg-primary-700">
+            Manage admin users
+          </Link>
+        )}
       </div>
 
       <div className="flex flex-col lg:flex-row gap-8">
@@ -94,15 +100,6 @@ const Settings = () => {
                   <input 
                     type="email" 
                     defaultValue={user?.email}
-                    disabled
-                    className="bg-white/5 border border-white/10 rounded-xl py-3 px-4 opacity-60 cursor-not-allowed"
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <label className="text-xs font-bold text-secondary-500 uppercase tracking-widest ml-1">Role</label>
-                  <input 
-                    type="text" 
-                    defaultValue={user?.role}
                     disabled
                     className="bg-white/5 border border-white/10 rounded-xl py-3 px-4 opacity-60 cursor-not-allowed"
                   />

@@ -45,14 +45,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let mounted = true;
+    let latestRequestId = 0;
 
-    const syncSession = async () => {
-      const { data } = await supabase.auth.getSession();
-      const accessToken = data.session?.access_token;
-
-      if (!mounted) return;
+    const syncUser = async (accessToken: string | null) => {
+      const requestId = ++latestRequestId;
 
       if (!accessToken) {
+        if (!mounted || requestId !== latestRequestId) return;
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);
@@ -64,46 +63,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const response = await api.get('/auth/me', {
           headers: {
-            Authorization: `Bearer ${accessToken}`
-          }
+            Authorization: `Bearer ${accessToken}`,
+          },
         });
+        if (!mounted || requestId !== latestRequestId) return;
         const normalized = normalizeUser(response.data.user);
         localStorage.setItem('user', JSON.stringify(normalized));
         setUser(normalized);
-      } catch (err) {
+      } catch {
+        if (!mounted || requestId !== latestRequestId) return;
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);
+        await supabase.auth.signOut().catch(() => undefined);
       } finally {
-        setLoading(false);
+        if (mounted && requestId === latestRequestId) {
+          setLoading(false);
+        }
       }
     };
 
-    syncSession();
+    const syncSession = async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!mounted) return;
+        await syncUser(data.session?.access_token ?? null);
+      } catch {
+        if (!mounted) return;
+        await syncUser(null);
+      }
+    };
+
+    void syncSession();
 
     const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!mounted) return;
-      if (session?.access_token) {
-        localStorage.setItem('token', session.access_token);
-        api.get('/auth/me', {
-          headers: { Authorization: `Bearer ${session.access_token}` }
-        }).then((response) => {
-          const normalized = normalizeUser(response.data.user);
-          localStorage.setItem('user', JSON.stringify(normalized));
-          setUser(normalized);
-        }).catch(() => {
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          setUser(null);
-        });
-      } else {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        setUser(null);
-      }
-      setLoading(false);
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted || event === 'INITIAL_SESSION') return;
+      void syncUser(session?.access_token ?? null);
     });
 
     return () => {
@@ -113,7 +110,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signIn = async (email: string, password: string) => {
-    const response = await api.post('/auth/login', { identifier: email, password });
+    const response = await api.post('/auth/login', { identifier: email, password, audience: 'buyer' });
     const { token, refreshToken, user: rawUser } = response.data;
     const user = normalizeUser(rawUser);
     if (!user?.id) {
@@ -121,16 +118,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (user.role !== 'BUYER') {
-      await supabase.auth.signOut();
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      throw new Error('This portal is for purchasers only.');
+      throw new Error('Use Admin sign-in for your developer account.');
     }
 
-    await supabase.auth.setSession({
+    const { error: sessionError } = await supabase.auth.setSession({
       access_token: token,
-      refresh_token: refreshToken
+      refresh_token: refreshToken,
     });
+    if (sessionError) {
+      throw sessionError;
+    }
 
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
@@ -139,10 +136,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
-    await supabase.auth.signOut();
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    setUser(null);
+    try {
+      await supabase.auth.signOut().catch(() => undefined);
+    } finally {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      setUser(null);
+    }
   };
 
   return (

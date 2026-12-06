@@ -1,85 +1,116 @@
-// Feature: stand-vault, Property 39: Migration import accepts only valid file formats
-// Feature: stand-vault, Property 41: Migration dry-run commits no data
+// Feature: stand-vault, Property 39 & 41: Migration dry-run validation catches errors and commits no data
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import fc from 'fast-check';
 import { MigrationService } from '../services/migration.services';
 import { prisma } from '../db';
-import * as xlsx from 'xlsx';
+import { StandStatus, UserRole } from '@prisma/client';
+
+vi.mock('../lib/supabase', () => ({
+  supabaseAdmin: { auth: { admin: { listUsers: vi.fn(), inviteUserByEmail: vi.fn() } } },
+  supabasePublic: { auth: {} },
+  findSupabaseAuthUserByEmail: vi.fn(async () => null),
+  listAllSupabaseAuthUsers: vi.fn(async () => [])
+}));
 
 vi.mock('../db', () => ({
   prisma: {
-    ledger_entries: { findMany: vi.fn(), createMany: vi.fn() },
-    migration_imports: { create: vi.fn() },
-    $transaction: vi.fn(async (callback) => {
-      return await callback(prisma);
-    })
+    projects: { findUnique: vi.fn() },
+    stands: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    buyers: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    users: { findMany: vi.fn(), create: vi.fn() },
+    ledger_entries: { findMany: vi.fn(), create: vi.fn(), createMany: vi.fn() },
+    migration_imports: { create: vi.fn(), update: vi.fn() },
+    $transaction: vi.fn(async (callback: any) => callback(prisma))
   }
 }));
 
 describe('Migration Property Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.projects.findUnique).mockResolvedValue({
+      id: 'proj-1',
+      name: 'Greenbrook',
+      configs: [{ id: 'cfg-1', version: 1 }]
+    } as any);
+    vi.mocked(prisma.stands.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.buyers.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.users.findMany).mockResolvedValue([]);
   });
 
-  it('Property 39: Migration import accepts only valid file formats', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.string(), // mimetype
-        async (mimetype) => {
-          vi.clearAllMocks();
-          
-          const validMimes = ['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel'];
-          const isValid = validMimes.includes(mimetype);
-
-          const buffer = Buffer.from('test');
-
-          if (!isValid) {
-             await expect(MigrationService.processMigration(buffer, mimetype, true, 'u1')).rejects.toMatchObject({
-                status: 400
-             });
-          }
+  it('Property 41: Migration dry-run commits no data and accepts zero deposit', async () => {
+    const report = await MigrationService.validateStructuredImport({
+      project_id: 'proj-1',
+      stands: [
+        { project_name: 'Greenbrook', stand_number: 'A-01', size_sqm: 400, price_per_sqm: 50, status: StandStatus.AVAILABLE }
+      ],
+      purchasers: [
+        {
+          project_name: 'Greenbrook',
+          stand_number: 'A-01',
+          first_name: 'Tapiwa',
+          last_name: 'Moyo',
+          email: 'tapiwa@example.com',
+          allocation_date: '2026-01-15',
+          payment_plan_months: 12,
+          monthly_instalment: 1500,
+          deposit_amount: 0
         }
-      ),
-      { numRuns: 100 }
-    );
+      ],
+      ledger: [
+        {
+          project_name: 'Greenbrook',
+          stand_number: 'A-01',
+          purchaser_email: 'tapiwa@example.com',
+          entry_type: 'PAYMENT',
+          amount: 1500,
+          effective_date: '2026-02-01',
+          description: 'Instalment 1'
+        }
+      ]
+    });
+
+    expect(report.summary.errors).toBe(0);
+    expect(prisma.stands.create).not.toHaveBeenCalled();
+    expect(prisma.buyers.create).not.toHaveBeenCalled();
+    expect(prisma.ledger_entries.create).not.toHaveBeenCalled();
+    expect(prisma.migration_imports.create).not.toHaveBeenCalled();
   });
 
-  it('Property 41: Migration dry-run commits no data', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.boolean(),
-        async (isDryRun) => {
-          vi.clearAllMocks();
-          
-          const wb = xlsx.utils.book_new();
-          const ws = xlsx.utils.aoa_to_sheet([
-             ['buyer_id', 'amount', 'entry_type', 'effective_date'],
-             ['b1', 100, 'PAYMENT', '2023-01-01']
-          ]);
-          xlsx.utils.book_append_sheet(wb, ws, 'Sheet1');
-          const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  it('Property 39: Dry-run flags non-buyer email conflicts and stand/purchaser ledger mismatches', async () => {
+    vi.mocked(prisma.users.findMany).mockResolvedValue([
+      { id: 'u-admin', email: 'admin@example.com', role: UserRole.PROJECT_ADMIN }
+    ] as any);
 
-          vi.mocked(prisma.ledger_entries.findMany).mockResolvedValue([]);
-
-          const result = await MigrationService.processMigration(
-             buffer,
-             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-             isDryRun,
-             'user1'
-          );
-
-          if (isDryRun) {
-             expect(prisma.ledger_entries.createMany).not.toHaveBeenCalled();
-             expect(prisma.migration_imports.create).not.toHaveBeenCalled();
-             expect(result.message).toContain('Dry run');
-          } else {
-             expect(prisma.ledger_entries.createMany).toHaveBeenCalled();
-             expect(prisma.migration_imports.create).toHaveBeenCalled();
-          }
+    const report = await MigrationService.validateStructuredImport({
+      project_id: 'proj-1',
+      stands: [
+        { project_name: 'Greenbrook', stand_number: 'A-01', size_sqm: 400, price_per_sqm: 50, status: StandStatus.AVAILABLE },
+        { project_name: 'Greenbrook', stand_number: 'A-02', size_sqm: 400, price_per_sqm: 50, status: StandStatus.AVAILABLE }
+      ],
+      purchasers: [
+        {
+          project_name: 'Greenbrook',
+          stand_number: 'A-01',
+          first_name: 'Admin',
+          last_name: 'User',
+          email: 'admin@example.com'
         }
-      ),
-      { numRuns: 10 } // XLSX generation takes a bit, 10 runs is sufficient
-    );
+      ],
+      ledger: [
+        {
+          project_name: 'Greenbrook',
+          stand_number: 'A-02',
+          purchaser_email: 'admin@example.com',
+          entry_type: 'PAYMENT',
+          amount: 500,
+          effective_date: '2026-02-01',
+          description: 'Wrong stand'
+        }
+      ]
+    });
+
+    expect(report.summary.errors).toBeGreaterThanOrEqual(2);
+    expect(report.issues.some((i) => i.field === 'email' && i.message.includes('non-buyer'))).toBe(true);
+    expect(report.issues.some((i) => i.section === 'ledger' && i.field === 'stand_number')).toBe(true);
   });
 });

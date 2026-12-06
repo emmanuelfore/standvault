@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -104,7 +104,11 @@ const BuyerList = () => {
   const { selectedProject } = useProject();
 
   const fetchBuyers = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setBuyers([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const response = await api.get(`/projects/${selectedProject.id}/buyers`);
@@ -137,13 +141,13 @@ const BuyerList = () => {
   const handleExportPDF = () => {
     const doc = new jsPDF();
     doc.text(`Purchases & Allocations - ${selectedProject?.name}`, 14, 15);
-    (doc as any).autoTable({
+    autoTable(doc, {
       startY: 20,
       head: [['Name', 'Stand #', 'Email', 'Payment Status', 'Arrears']],
       body: filteredBuyers.map(b => [
         `${b.first_name} ${b.last_name}`,
-        b.stand?.stand_number,
-        b.user?.email,
+        b.stand?.stand_number || '—',
+        b.user?.email || '—',
         b.payment_status,
         b.arrears_status ? 'In Arrears' : 'None'
       ]),
@@ -227,6 +231,20 @@ const BuyerList = () => {
   }, [searchTerm, paymentStatusFilter, arrearsFilter, setCurrentPage]);
 
   const navigate = useNavigate();
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Purchases & Allocations</h1>
+          <p className="text-secondary-400 mt-1">Manage purchasers, stand allocations, and account statuses.</p>
+        </div>
+        <div className="glass rounded-2xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

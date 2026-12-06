@@ -20,10 +20,10 @@ export class ReconciliationService {
     });
   }
 
-  static async closePeriod(periodId: string, userId: string) {
+  static async closePeriod(periodId: string, userId: string, projectId?: string) {
     return await prisma.$transaction(async (tx) => {
       const period = await tx.reconciliation_periods.findUnique({
-        where: { id: periodId }
+        where: { id: periodId, project_id: projectId }
       });
       if (!period) throw { status: 404, message: 'Period not found' };
       if (period.is_closed) throw { status: 400, message: 'Period already closed' };

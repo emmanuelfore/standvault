@@ -1,3 +1,5 @@
+import AttachPaymentProof from '../components/AttachPaymentProof';
+import { formatMoney } from '../lib/utils';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Calendar, CheckCircle, ChevronDown, CreditCard, DollarSign, Download, Eye, FileText, Receipt, Search, Wallet, X } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -7,7 +9,7 @@ import { useProject } from '../contexts/ProjectContext';
 import TablePagination from '../components/TablePagination';
 import { usePagination } from '../hooks/usePagination';
 import { cn } from '../lib/utils';
-import { getReachableProofUrl, resolveProofUrl, isImageProofUrl } from '../lib/proofUrl';
+import { resolveProofUrl, isImageProofUrl } from '../lib/proofUrl';
 
 interface PaymentRow {
   id: string;
@@ -155,7 +157,8 @@ const SearchableSelect = ({
 
 const Payments = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const missingProofOnly = searchParams.get("proof") === "missing";
   const { selectedProject } = useProject();
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [buyers, setBuyers] = useState<BuyerRow[]>([]);
@@ -168,10 +171,10 @@ const Payments = () => {
   const [allocationType, setAllocationType] = useState('');
   const [verificationFilter, setVerificationFilter] = useState('');
   const [activeTab, setActiveTab] = useState<PaymentReportTab>('transactions');
+  useEffect(() => { if (missingProofOnly) setActiveTab('transactions'); }, [missingProofOnly]);
   const [selectedProofPayment, setSelectedProofPayment] = useState<PaymentRow | null>(null);
 
-  const getProofUrl = (payment: PaymentRow) => getReachableProofUrl(payment.proof_url || payment.pop_submissions?.[0]?.file_url);
-  const formatMoney = (value: number) => `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const getProofUrl = (payment: PaymentRow) => resolveProofUrl(payment.proof_url || payment.pop_submissions?.[0]?.file_url);
   const formatDate = (value?: string) => value ? new Date(value).toLocaleDateString() : '-';
   const reportDate = new Date().toISOString().split('T')[0];
   const selectedProjectName = selectedProject?.name || 'project';
@@ -192,7 +195,12 @@ const Payments = () => {
   };
 
   const fetchPayments = useCallback(async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setPayments([]);
+      setBuyers([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [paymentRes, buyerRes] = await Promise.all([
@@ -222,22 +230,19 @@ const Payments = () => {
 
       if (name && !fullName.includes(name.toLowerCase())) return false;
       if (standNumber && !(payment.buyer.stand?.stand_number || '').toLowerCase().includes(standNumber.toLowerCase())) return false;
-      if (startDate && paymentDate < new Date(startDate)) return false;
-      if (endDate) {
-        const inclusiveEnd = new Date(endDate);
-        inclusiveEnd.setHours(23, 59, 59, 999);
-        if (paymentDate > inclusiveEnd) return false;
-      }
+      if (startDate && paymentDate < new Date(`${startDate}T00:00:00`)) return false;
+      if (endDate && paymentDate > new Date(`${endDate}T23:59:59.999`)) return false;
       if (paymentMethod === '__UNSPECIFIED__') {
         if (payment.payment_method) return false;
       } else if (paymentMethod && payment.payment_method !== paymentMethod) return false;
       if (allocationType && payment.allocation_type !== allocationType) return false;
+      if (missingProofOnly && (payment.proof_url || payment.pop_submissions?.length)) return false;
       if (verificationFilter === 'VERIFIED' && !payment.is_verified) return false;
       if (verificationFilter === 'PENDING' && payment.is_verified) return false;
 
       return true;
     });
-  }, [payments, name, standNumber, startDate, endDate, paymentMethod, allocationType, verificationFilter]);
+  }, [payments, name, standNumber, startDate, endDate, paymentMethod, allocationType, verificationFilter, missingProofOnly]);
 
   const filteredBuyers = useMemo(() => {
     return buyers.filter((buyer) => {
@@ -249,14 +254,20 @@ const Payments = () => {
   }, [buyers, name, standNumber]);
 
   const buyerPaymentTotals = useMemo(() => {
-    return payments.reduce<Record<string, { collected: number; verified: number; pending: number; lastPayment?: string }>>((acc, payment) => {
+    return payments.reduce<Record<string, { collected: number; verified: number; verifiedStand: number; pending: number; lastPayment?: string }>>((acc, payment) => {
       const buyerId = payment.buyer?.id;
       if (!buyerId) return acc;
       const amount = Number(payment.amount || 0);
-      if (!acc[buyerId]) acc[buyerId] = { collected: 0, verified: 0, pending: 0 };
+      if (!acc[buyerId]) acc[buyerId] = { collected: 0, verified: 0, verifiedStand: 0, pending: 0 };
       acc[buyerId].collected += amount;
-      if (payment.is_verified) acc[buyerId].verified += amount;
-      else acc[buyerId].pending += amount;
+      if (payment.is_verified) {
+        acc[buyerId].verified += amount;
+        if (payment.allocation_type !== 'FEE') {
+          acc[buyerId].verifiedStand += amount;
+        }
+      } else {
+        acc[buyerId].pending += amount;
+      }
       if (!acc[buyerId].lastPayment || new Date(payment.effective_date) > new Date(acc[buyerId].lastPayment || payment.effective_date)) {
         acc[buyerId].lastPayment = payment.effective_date;
       }
@@ -266,9 +277,9 @@ const Payments = () => {
 
   const outstandingRows = useMemo(() => {
     return filteredBuyers.map((buyer) => {
-      const totals = buyerPaymentTotals[buyer.id] || { collected: 0, verified: 0, pending: 0 };
+      const totals = buyerPaymentTotals[buyer.id] || { collected: 0, verified: 0, verifiedStand: 0, pending: 0 };
       const contractValue = Number(buyer.stand?.size_sqm || 0) * Number(buyer.stand?.price_per_sqm || 0);
-      const estimatedOutstanding = Math.max(contractValue - totals.verified, 0);
+      const estimatedOutstanding = Math.max(contractValue - totals.verifiedStand, 0);
       return { buyer, ...totals, contractValue, estimatedOutstanding };
     }).sort((a, b) => Number(b.buyer.arrears_status) - Number(a.buyer.arrears_status) || b.estimatedOutstanding - a.estimatedOutstanding);
   }, [buyerPaymentTotals, filteredBuyers]);
@@ -318,7 +329,7 @@ const Payments = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [endDate, name, setCurrentPage, standNumber, startDate, paymentMethod, allocationType, verificationFilter]);
+  }, [endDate, name, setCurrentPage, standNumber, startDate, paymentMethod, allocationType, verificationFilter, missingProofOnly]);
 
   const purchaserOptions = useMemo(() => {
     const seen = new Map<string, { value: string; label: string; hint?: string }>();
@@ -423,6 +434,20 @@ const Payments = () => {
     () => outstandingRows.reduce((sum, row) => sum + row.estimatedOutstanding, 0),
     [outstandingRows]
   );
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Payments Reporting Hub</h1>
+          <p className="text-secondary-400 mt-1">Collection, outstanding, method, date, and reconciliation reports.</p>
+        </div>
+        <div className="glass rounded-2xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -562,11 +587,11 @@ const Payments = () => {
         </div>
         <div className="glass p-5 rounded-2xl border-l-4 border-rose-500">
           <div className="flex items-center justify-between">
-            <p className="text-secondary-400 text-xs font-bold uppercase tracking-wider">Outstanding</p>
+            <p className="text-secondary-400 text-xs font-bold uppercase tracking-wider">Est. Principal Balance</p>
             <Wallet size={18} className="text-rose-400" />
           </div>
           <h3 className="text-2xl font-bold mt-1 text-rose-400">{formatMoney(estimatedOutstandingTotal)}</h3>
-          <p className="text-xs text-secondary-500 mt-1">Estimated from stand values</p>
+          <p className="text-xs text-secondary-500 mt-1">Stand principal less verified property payments</p>
         </div>
       </div>
 
@@ -592,6 +617,17 @@ const Payments = () => {
           <div>
             <h2 className="font-black">Transactions & Reconciliation</h2>
             <p className="text-xs text-secondary-400 mt-1">One combined register for payment capture, bank matching, proof status, verification, and ledger review.</p>
+          <label className="mt-3 inline-flex items-center gap-2 text-sm text-secondary-300">
+            <input type="checkbox" checked={missingProofOnly} onChange={(event) => {
+              const checked = event.target.checked;
+              setSearchParams((current) => {
+                const next = new URLSearchParams(current);
+                if (checked) next.set("proof", "missing"); else next.delete("proof");
+                return next;
+              });
+            }} />
+            Only payments missing proof
+          </label>
           </div>
           <span className="text-xs font-bold text-secondary-400">{currentPeriodLabel}</span>
         </div>
@@ -677,15 +713,14 @@ const Payments = () => {
                           <Receipt size={13} />
                           Proof
                         </button>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold text-secondary-700"
-                          title="No proof attached"
-                        >
-                          <Receipt size={13} />
-                          No Proof
-                        </span>
-                      )}
+                      ) : selectedProject && !payment.proof_url && !payment.pop_submissions?.length ? (
+                        <AttachPaymentProof
+                          projectId={selectedProject.id}
+                          paymentId={payment.id}
+                          onAttached={(proof) => setPayments((rows) => rows.map((row) => row.id === payment.id
+                            ? { ...row, pop_submissions: [proof] } : row))}
+                        />
+                      ) : <span className="text-xs text-secondary-400">Proof unavailable</span>}
                     </div>
                   </td>
                 </tr>
@@ -703,7 +738,7 @@ const Payments = () => {
         <div className="glass rounded-2xl overflow-hidden">
           <div className="px-6 py-4 border-b border-white/10 bg-white/5">
             <h2 className="font-black">Collected vs Outstanding</h2>
-            <p className="text-xs text-secondary-400 mt-1">Account-level view for administrators to see collections, pending verification, estimated balances, and arrears status.</p>
+            <p className="text-xs text-secondary-400 mt-1">Account-level view of verified property collections, pending verification, estimated stand principal balances (excluding fees &amp; interest), and arrears status.</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left">
@@ -712,10 +747,10 @@ const Payments = () => {
                   <th className="px-6 py-4">Purchaser</th>
                   <th className="px-6 py-4">Stand</th>
                   <th className="px-6 py-4">Status</th>
-                  <th className="px-6 py-4 text-right">Contract Value</th>
-                  <th className="px-6 py-4 text-right">Verified Paid</th>
+                  <th className="px-6 py-4 text-right">Stand Principal</th>
+                  <th className="px-6 py-4 text-right">Verified Property Paid</th>
                   <th className="px-6 py-4 text-right">Pending</th>
-                  <th className="px-6 py-4 text-right">Outstanding</th>
+                  <th className="px-6 py-4 text-right">Est. Principal Balance</th>
                   <th className="px-6 py-4">Last Paid</th>
                 </tr>
               </thead>
@@ -733,7 +768,7 @@ const Payments = () => {
                       </span>
                     </td>
                     <td className="px-6 py-4 text-right">{formatMoney(row.contractValue)}</td>
-                    <td className="px-6 py-4 text-right text-emerald-400 font-bold">{formatMoney(row.verified)}</td>
+                    <td className="px-6 py-4 text-right text-emerald-400 font-bold">{formatMoney(row.verifiedStand)}</td>
                     <td className="px-6 py-4 text-right text-amber-400">{formatMoney(row.pending)}</td>
                     <td className="px-6 py-4 text-right font-black text-rose-400">{formatMoney(row.estimatedOutstanding)}</td>
                     <td className="px-6 py-4 text-secondary-400">{formatDate(row.lastPayment)}</td>

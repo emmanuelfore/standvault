@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DocumentService = void 0;
 const db_1 = require("../db");
+const proof_files_1 = require("../lib/proof-files");
 class DocumentService {
     static async uploadDocument(buyerId, data, userId) {
         const { title, document_type, file_url } = data;
@@ -30,7 +31,6 @@ class DocumentService {
                     uploaded_by: userId
                 }
             });
-            // 17.6 Enqueue buyer notification
             await tx.notifications.create({
                 data: {
                     buyer_id: buyerId,
@@ -39,7 +39,6 @@ class DocumentService {
                     type: 'DOCUMENT_UPLOADED'
                 }
             });
-            // 17.3 If document type is transfer_deed, trigger milestone
             if (document_type === 'transfer_deed') {
                 await tx.milestones.create({
                     data: {
@@ -52,7 +51,7 @@ class DocumentService {
         });
     }
     static async listDocuments(buyerId) {
-        return await db_1.prisma.documents.findMany({
+        const docs = await db_1.prisma.documents.findMany({
             where: { buyer_id: buyerId },
             include: {
                 versions: {
@@ -60,12 +59,23 @@ class DocumentService {
                 }
             }
         });
+        return docs.map((doc) => ({
+            ...doc,
+            versions: doc.versions.map((v) => ({
+                ...v,
+                file_url: (0, proof_files_1.signProofUrl)(v.file_url),
+            })),
+        }));
     }
     static async listVersions(documentId) {
-        return await db_1.prisma.document_versions.findMany({
+        const versions = await db_1.prisma.document_versions.findMany({
             where: { document_id: documentId },
             orderBy: { version_number: 'desc' }
         });
+        return versions.map((v) => ({
+            ...v,
+            file_url: (0, proof_files_1.signProofUrl)(v.file_url),
+        }));
     }
 }
 exports.DocumentService = DocumentService;

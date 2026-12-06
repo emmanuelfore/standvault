@@ -46,10 +46,19 @@ const Notifications = () => {
   };
 
   const iconFor = (type: string) => {
-    if (type === 'SUCCESS') return <CheckCircle2 size={20} className="text-emerald-400" />;
-    if (type === 'WARNING') return <AlertCircle size={20} className="text-amber-400" />;
-    if (type === 'ERROR') return <AlertCircle size={20} className="text-red-400" />;
-    return <Info size={20} className="text-blue-400" />;
+    if (type === 'POP_APPROVED' || type === 'MILESTONE_REACHED' || type === 'SUCCESS') {
+      return <CheckCircle2 size={20} className="text-emerald-400" />;
+    }
+    if (type === 'POP_REJECTED' || type === 'ERROR') {
+      return <AlertCircle size={20} className="text-red-400" />;
+    }
+    if (type === 'FEE_ADDED' || type === 'CHARGE_ADDED' || type === 'WARNING') {
+      return <AlertCircle size={20} className="text-amber-400" />;
+    }
+    if (type === 'ANNOUNCEMENT' || type === 'DOCUMENT_UPLOADED') {
+      return <Info size={20} className="text-teal-400" />;
+    }
+    return <Info size={20} className="text-teal-400" />;
   };
 
   const formatDate = (value: any) => {

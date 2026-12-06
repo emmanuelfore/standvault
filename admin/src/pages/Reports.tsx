@@ -87,15 +87,26 @@ const Reports = () => {
   useEffect(() => {
     if (selectedProject) {
       fetchStats();
+    }
+  }, [selectedProject]);
+
+  useEffect(() => {
+    if (selectedProject) {
       fetchReport(activeReport);
     }
-  }, [selectedProject, activeReport]);
+  }, [selectedProject, activeReport, startDate, endDate, statusFilter]);
 
   const handleDownload = async (type: string, format: string) => {
     if (!selectedProject) return;
     setDownloading(`${type}-${format}`);
     try {
-      const response = await api.get(`/projects/${selectedProject.id}/reports/${type}?format=${format}`, {
+      const params = new URLSearchParams();
+      params.append('format', format);
+      if (startDate) params.append('startDate', startDate);
+      if (endDate) params.append('endDate', endDate);
+      if (statusFilter !== 'ALL') params.append('status', statusFilter);
+
+      const response = await api.get(`/projects/${selectedProject.id}/reports/${type}?${params.toString()}`, {
         responseType: 'blob'
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -105,6 +116,7 @@ const Reports = () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Failed to download report', err);
     } finally {
@@ -126,11 +138,13 @@ const Reports = () => {
     );
   }
 
-  const filteredRows = (reportData?.rows || []).filter((row: any[]) => {
-    const matchesSearch = row.some(cell => String(cell).toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchesStatus = statusFilter === 'ALL' || row.some(cell => String(cell).includes(statusFilter));
-    return matchesSearch && matchesStatus;
-  });
+  const filteredRows = (reportData?.rows || [])
+    .map((row: any[], idx: number) => ({ row, meta: reportData?.rowMeta?.[idx] }))
+    .filter(({ row }: { row: any[] }) => {
+      const matchesSearch = row.some(cell => String(cell).toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesStatus = statusFilter === 'ALL' || row.some(cell => String(cell).includes(statusFilter));
+      return matchesSearch && matchesStatus;
+    });
 
   return (
     <div className="flex flex-col gap-6">
@@ -334,9 +348,9 @@ const Reports = () => {
                              </tr>
                           </thead>
                           <tbody className="divide-y divide-white/5 font-medium">
-                             {filteredRows?.map((row: any[], i: number) => {
+                             {filteredRows?.map(({ row, meta }: { row: any[]; meta: any }, i: number) => {
                                 return (
-                                   <tr key={i} className="hover:bg-white/[0.03] transition-colors group">
+                                   <tr key={meta?.id ? `${meta.id}-${i}` : i} className="hover:bg-white/[0.03] transition-colors group">
                                       <td className="px-8 py-4 text-[10px] text-secondary-600 font-bold">{i + 1}</td>
                                       {row.map((cell, j) => (
                                          <td key={j} className={cn("px-8 py-4 text-sm", j === 0 ? "font-black text-white" : "text-secondary-300")}>
@@ -346,12 +360,12 @@ const Reports = () => {
                                       <td className="px-8 py-4 text-right">
                                          <button 
                                            onClick={() => {
-                                              setSelectedBuyerId(reportData?.rowMeta?.[i]?.id);
-                                              if (reportData?.rowMeta?.[i]?.type === 'buyer') setIsPanelOpen(true);
+                                              setSelectedBuyerId(meta?.id ?? null);
+                                              if (meta?.type === 'buyer') setIsPanelOpen(true);
                                            }}
                                            className={cn(
                                               "p-2 bg-white/5 group-hover:bg-primary-600/20 rounded-lg text-secondary-500 group-hover:text-primary-400 transition-all",
-                                              !reportData?.rowMeta?.[i]?.id && "opacity-0 pointer-events-none"
+                                              !meta?.id && "opacity-0 pointer-events-none"
                                            )}
                                          >
                                             <ExternalLink size={16} />

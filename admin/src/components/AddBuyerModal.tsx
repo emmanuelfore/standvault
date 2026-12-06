@@ -38,8 +38,18 @@ const AddBuyerModal: React.FC<AddBuyerModalProps> = ({ isOpen, onClose, projectI
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [createdBuyerId, setCreatedBuyerId] = useState<string | null>(null);
+  const [scheduleCreated, setScheduleCreated] = useState(false);
+  const [recordedPaymentIds, setRecordedPaymentIds] = useState<string[]>([]);
 
   useEffect(() => {
+    if (!isOpen) {
+      setCreatedBuyerId(null);
+      setScheduleCreated(false);
+      setRecordedPaymentIds([]);
+      setError('');
+      return;
+    }
     if (isOpen && projectId) {
       const fetchInitialData = async () => {
         try {
@@ -67,8 +77,12 @@ const AddBuyerModal: React.FC<AddBuyerModalProps> = ({ isOpen, onClose, projectI
 
   const selectedStand = stands.find((stand) => stand.id === standId);
   const standPrice = selectedStand ? Number(selectedStand.size_sqm) * Number(selectedStand.price_per_sqm) : 0;
-  const defaultDeposit = projectConfig ? standPrice * (Number(projectConfig.deposit_pct || 0) / 100) : 0;
-  const depositAmount = customDeposit ? Number(customDeposit) : defaultDeposit;
+  const defaultDeposit = projectConfig
+    ? projectConfig.deposit_type === 'FIXED'
+      ? Number(projectConfig.deposit_amount || 0)
+      : standPrice * (Number(projectConfig.deposit_pct || 0) / 100)
+    : 0;
+  const depositAmount = customDeposit !== '' ? Number(customDeposit) : defaultDeposit;
 
   const addHistoricalPayment = () => {
     setHistoricalPayments((prev) => [
@@ -107,37 +121,48 @@ const AddBuyerModal: React.FC<AddBuyerModalProps> = ({ isOpen, onClose, projectI
     setCustomDeposit('');
     setCustomInstalments(projectConfig?.instalments_max?.toString() || '');
     setHistoricalPayments([]);
+    setCreatedBuyerId(null);
+    setScheduleCreated(false);
+    setRecordedPaymentIds([]);
+    setError('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError('');
 
     try {
-      const buyerRes = await api.post(`/projects/${projectId}/buyers`, {
-        first_name: firstName,
-        last_name: lastName,
-        email,
-        phone_number: phoneNumber,
-        id_number: idNumber,
-        stand_id: standId,
-        allocation_date: allocationDate
-      });
+      let buyerId = createdBuyerId;
+      if (!buyerId) {
+        const buyerRes = await api.post(`/projects/${projectId}/buyers`, {
+          first_name: firstName,
+          last_name: lastName,
+          email,
+          phone_number: phoneNumber,
+          id_number: idNumber,
+          stand_id: standId,
+          allocation_date: allocationDate
+        });
 
-      const buyerId = buyerRes.data.id;
+        buyerId = buyerRes.data.id;
+        setCreatedBuyerId(buyerId);
+      }
 
-      if (createPaymentPlan) {
+      if (createPaymentPlan && !scheduleCreated) {
         await api.post(`/buyers/${buyerId}/schedule`, {
           start_date: firstDueDate,
           deposit_date: depositDate,
-          customDeposit: customDeposit ? Number(customDeposit) : undefined,
-          customInstalments: customInstalments ? Number(customInstalments) : undefined
+          customDeposit: customDeposit !== '' ? Number(customDeposit) : undefined,
+          customInstalments: customInstalments !== '' ? Number(customInstalments) : undefined
         });
+        setScheduleCreated(true);
       }
 
       const validHistoricalPayments = historicalPayments.filter((payment) => Number(payment.amount) > 0 && payment.effectiveDate);
       for (const payment of validHistoricalPayments) {
+        if (recordedPaymentIds.includes(payment.id)) continue;
         await api.post(`/buyers/${buyerId}/ledger/payments`, {
           amount: Number(payment.amount),
           description: payment.description || 'Backdated payment',
@@ -145,6 +170,7 @@ const AddBuyerModal: React.FC<AddBuyerModalProps> = ({ isOpen, onClose, projectI
           payment_method: payment.paymentMethod || undefined,
           allocation_type: 'STAND'
         });
+        setRecordedPaymentIds((prev) => [...prev, payment.id]);
       }
       
       setSuccess(true);

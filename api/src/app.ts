@@ -8,7 +8,11 @@ import documentsRoutes from './routes/documents';
 import notificationsRoutes from './routes/notifications';
 import migrationRoutes from './routes/migration';
 import uploadRoutes from './routes/upload';
-import path from 'path';
+import adminUserRoutes from './routes/admin-users';
+import ownerRoutes from './routes/owner';
+import path from 'node:path';
+import { uploadDir, verifyProofSignature } from './lib/proof-files';
+import { authMiddleware } from './middlewares/auth';
 
 const app: Express = express();
 
@@ -20,17 +24,46 @@ app.use(cors());
 app.use(express.json());
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-  if (req.method === 'POST' && req.body && typeof req.body === 'object') {
+  if (req.method === 'POST' && !req.path.startsWith('/auth/') && req.body && typeof req.body === 'object') {
     // Never log credentials / PII: redact sensitive keys.
     const redacted = { ...req.body };
-    for (const key of ['password', 'newPassword', 'token', 'refreshToken', 'access_token', 'refresh_token']) {
+    for (const key of ['password', 'confirmPassword', 'newPassword', 'token', 'refreshToken', 'access_token', 'refresh_token']) {
       if (key in redacted) (redacted as any)[key] = '[REDACTED]';
     }
     console.log('Body:', JSON.stringify(redacted, null, 2));
   }
   next();
 });
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+app.get('/uploads/:filename', (req: Request, res: Response, next: NextFunction) => {
+  const filename = path.basename(String(req.params.filename || ''));
+  if (!filename || filename !== req.params.filename || !/^file-\d+-\d+\.(pdf|jpe?g|png|heic|heif)$/i.test(filename)) {
+    return res.status(400).json({ error: 'Invalid proof filename' });
+  }
+
+  const sendFile = () => {
+    const resolved = path.resolve(uploadDir, filename);
+    if (!resolved.startsWith(uploadDir + path.sep)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(resolved, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Proof file not found' });
+      }
+    });
+  };
+
+  if (verifyProofSignature(filename, req.query.exp, req.query.sig)) {
+    return sendFile();
+  }
+
+  if (req.headers.authorization?.startsWith('Bearer ')) {
+    return authMiddleware(req, res, () => sendFile());
+  }
+
+  return res.status(401).json({ error: 'Authentication or valid signed URL required' });
+});
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -44,6 +77,8 @@ app.use('/documents', documentsRoutes);
 app.use('/notifications', notificationsRoutes);
 app.use('/migration', migrationRoutes);
 app.use('/upload', uploadRoutes);
+app.use('/admin-users', adminUserRoutes);
+app.use('/owner', ownerRoutes);
 
 // Unknown routes -> JSON 404 (instead of Express default HTML)
 app.use((_req: Request, res: Response) => {
@@ -62,6 +97,9 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   }
   if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
     return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'The maximum upload size is 5 MB.' });
   }
   console.error('--- ERROR START ---');
   console.error(err);

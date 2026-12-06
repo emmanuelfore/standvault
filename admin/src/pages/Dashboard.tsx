@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
+  AlertCircle,
   Calendar,
   Users, 
   DollarSign, 
@@ -110,8 +111,10 @@ const StatCard = ({ title, value, icon: Icon, trend, trendValue, color, href, tr
 );
 
 const Dashboard = () => {
+  const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [datePreset, setDatePreset] = useState('quarter');
   const defaultRange = useMemo(() => getDefaultDateRange(), []);
   const [startDate, setStartDate] = useState(defaultRange.startDate);
@@ -126,10 +129,18 @@ const Dashboard = () => {
   }, [endDate, startDate]);
 
   useEffect(() => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setData(null);
+      setError('');
+      setLoading(false);
+      return;
+    }
 
+    let cancelled = false;
     const fetchData = async () => {
       setLoading(true);
+      setData(null);
+      setError('');
       try {
         const response = await api.get(`/projects/${selectedProject.id}/dashboard`, {
           params: {
@@ -137,15 +148,26 @@ const Dashboard = () => {
             end_date: endDate
           }
         });
-        setData(response.data);
-      } catch (err) {
+        if (!cancelled) {
+          setData(response.data);
+        }
+      } catch (err: any) {
         console.error('Failed to fetch dashboard data', err);
+        if (!cancelled) {
+          setData(null);
+          setError(err.response?.data?.error || 'Failed to load dashboard data. Please try again.');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchData();
+    return () => {
+      cancelled = true;
+    };
   }, [endDate, selectedProject, startDate]);
 
   const handlePresetChange = (preset: string) => {
@@ -182,7 +204,10 @@ const Dashboard = () => {
     );
   }
 
-  const isLoading = loading || !data;
+  const isLoading = loading || (!data && !error);
+  const monthlyTarget = Number(data?.monthlyTarget || 0);
+  const collectionProgress = Number(data?.collectionProgress || 0);
+  const remainingTarget = Math.max(0, monthlyTarget - Math.round(monthlyTarget * (collectionProgress / 100)));
 
   return (
     <div className="flex flex-col gap-8">
@@ -229,6 +254,13 @@ const Dashboard = () => {
             />
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-2xl border border-red-500/20 bg-red-500/10 px-5 py-4 text-red-300 text-sm flex items-center gap-3" role="alert">
+          <AlertCircle size={18} className="shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {isLoading ? (
@@ -400,12 +432,18 @@ const Dashboard = () => {
         <div className="lg:col-span-2 glass rounded-[2rem] p-8">
           <div className="flex items-center justify-between mb-8">
             <h3 className="text-xl font-bold">Recent Activity</h3>
-            <button className="text-primary-500 text-sm font-bold hover:underline">View all</button>
+            <button
+              type="button"
+              onClick={() => navigate('/payments')}
+              className="text-primary-500 text-sm font-bold hover:underline"
+            >
+              View all
+            </button>
           </div>
           <div className="flex flex-col gap-4">
             {isLoading ? (
               <TableSkeleton rows={3} cols={1} />
-            ) : data?.recentActivity.map((activity, i) => (
+            ) : (data?.recentActivity || []).map((activity, i) => (
               <div key={`${activity.id}-${i}`} className="flex items-center justify-between p-5 rounded-2xl bg-white/5 border border-white/5 glass-hover group">
                 <div className="flex items-center gap-4">
                   <div className={cn(
@@ -446,26 +484,34 @@ const Dashboard = () => {
                     <div className="flex flex-col gap-4">
                         <div className="flex justify-between items-baseline">
                             <span className="text-secondary-400 text-sm font-medium">Monthly Target</span>
-                            <span className="text-2xl font-black">${(data as any)?.monthlyTarget?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            <span className="text-2xl font-black">${safeMoney(monthlyTarget)}</span>
                         </div>
                         <div className="h-4 w-full bg-secondary-900 rounded-full overflow-hidden p-1 border border-white/5">
                             <div 
                                 className="h-full bg-gradient-to-r from-primary-600 to-primary-400 rounded-full shadow-[0_0_20px_rgba(79,70,229,0.4)] transition-all duration-1000"
-                                style={{ width: `${(data as any)?.collectionProgress}%` }}
+                                style={{ width: `${Math.min(100, Math.max(0, collectionProgress))}%` }}
                             ></div>
                         </div>
                         <div className="flex justify-between items-center text-[10px] uppercase tracking-widest font-bold">
-                            <span className="text-primary-500">{(data as any)?.collectionProgress}% Reached</span>
-                            <span className="text-secondary-600">Remaining: $</span>
+                            <span className="text-primary-500">{collectionProgress}% Reached</span>
+                            <span className="text-secondary-400">Remaining: ${safeMoney(remainingTarget)}</span>
                         </div>
                     </div>
 
                     <div className="pt-8 border-t border-white/10 flex flex-col gap-4">
                         <h4 className="text-xs font-bold uppercase tracking-widest text-secondary-500">Quick Actions</h4>
-                        <button className="w-full py-4 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold transition-all shadow-xl shadow-primary-600/30 active:scale-95 flex items-center justify-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => navigate('/reports')}
+                            className="w-full py-4 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold transition-all shadow-xl shadow-primary-600/30 active:scale-95 flex items-center justify-center gap-2"
+                        >
                             <PieChartIcon size={18} /> Deep Analytics
                         </button>
-                        <button className="w-full py-4 px-4 bg-white/5 hover:bg-white/10 text-white rounded-2xl font-bold transition-all border border-white/10 active:scale-95">
+                        <button
+                            type="button"
+                            onClick={() => navigate('/pop-queue')}
+                            className="w-full py-4 px-4 bg-white/5 hover:bg-white/10 text-white rounded-2xl font-bold transition-all border border-white/10 active:scale-95"
+                        >
                             Review PoP Queue
                         </button>
                     </div>

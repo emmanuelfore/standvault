@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, CheckCircle2, Lock } from 'lucide-react';
-import type { Session } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
+import { recoveryAuth, recoverySession } from '../lib/supabase';
 
 const ResetPassword = () => {
   const [password, setPassword] = useState('');
@@ -10,38 +9,28 @@ const ResetPassword = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
-  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionReady, setSessionReady] = useState<boolean | null>(null);
 
   useEffect(() => {
     let mounted = true;
-
-    const syncSession = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!mounted) return;
-      setSessionReady(Boolean(data.session));
-    };
-
-    syncSession();
-
-    const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, session: Session | null) => {
-      if (!mounted) return;
-      setSessionReady(Boolean(session));
+    void recoverySession.then((ready) => {
+      if (mounted) setSessionReady(ready);
     });
-
-    return () => {
-      mounted = false;
-      subscription.unsubscribe();
-    };
+    return () => { mounted = false; };
   }, []);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!sessionReady || !recoveryAuth || loading || success) return;
     setError('');
 
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    if (new TextEncoder().encode(password).length > 72) {
+      setError('Use a password that fits within 72 UTF-8 bytes.');
       return;
     }
 
@@ -52,13 +41,13 @@ const ResetPassword = () => {
 
     setLoading(true);
     try {
-      const { error: updateError } = await supabase.auth.updateUser({ password });
+      const { error: updateError } = await recoveryAuth.updateUser({ password });
       if (updateError) {
         throw updateError;
       }
       setSuccess(true);
-    } catch (err: any) {
-      setError(err.message || 'Unable to reset password');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password');
     } finally {
       setLoading(false);
     }
@@ -66,11 +55,11 @@ const ResetPassword = () => {
 
   return (
     <div className="flex min-h-screen justify-center bg-[#f8fafc] p-6">
-      <div className="w-full max-w-[430px] rounded-3xl bg-white p-6 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
+      <div className="w-full max-w-[430px] rounded-3xl bg-white p-6 text-slate-900 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
         <div className="mb-8">
           <p className="text-[10px] font-black uppercase tracking-[0.24em] text-slate-500">StandVault</p>
-          <h1 className="text-3xl font-black mt-3">Reset Password</h1>
-          <p className="text-slate-500 text-sm mt-2">Choose a new password for your purchaser portal account.</p>
+          <h1 className="mt-3 text-3xl font-black text-slate-900">Reset Password</h1>
+          <p className="mt-2 text-sm text-slate-600">Choose a new password for your purchaser portal account.</p>
         </div>
 
         {success ? (
@@ -87,19 +76,26 @@ const ResetPassword = () => {
               Back to login
             </Link>
           </div>
+        ) : sessionReady === null ? (
+          <p role="status" className="text-sm font-semibold text-slate-600">Verifying reset link…</p>
+        ) : !sessionReady ? (
+          <div role="alert" className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-red-700">
+            <p className="text-sm font-semibold">This reset link is invalid or has expired.</p>
+            <Link to="/forgot-password" className="mt-3 inline-block text-sm font-bold text-teal-700 underline hover:text-teal-800">
+              Request a new reset link
+            </Link>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-            {!sessionReady && (
-              <div className="rounded-2xl border border-orange-500/20 bg-orange-500/10 p-4 text-orange-700 text-sm">
-                Open this page from the Supabase reset email so the reset session can be verified automatically.
-              </div>
-            )}
             <div className="flex flex-col gap-2">
-              <label className="text-[11px] font-black uppercase tracking-[0.24em] text-slate-500">New Password</label>
+              <label htmlFor="new-password" className="text-[11px] font-black uppercase tracking-[0.24em] text-slate-500">New Password</label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
                 <input
                   type="password"
+                  autoComplete="new-password"
+                  required
+                  id="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-100 py-4 pl-12 pr-4 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-slate-400"
@@ -109,11 +105,14 @@ const ResetPassword = () => {
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="text-[11px] font-black uppercase tracking-[0.24em] text-slate-500">Confirm Password</label>
+              <label htmlFor="confirm-password" className="text-[11px] font-black uppercase tracking-[0.24em] text-slate-500">Confirm Password</label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
                 <input
                   type="password"
+                  autoComplete="new-password"
+                  required
+                  id="confirm-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-100 py-4 pl-12 pr-4 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-slate-400"
@@ -123,7 +122,7 @@ const ResetPassword = () => {
             </div>
 
             {error && (
-              <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-red-600 flex items-start gap-3">
+              <div role="alert" className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-red-600 flex items-start gap-3">
                 <AlertCircle size={18} className="shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
@@ -131,7 +130,7 @@ const ResetPassword = () => {
 
             <button
               type="submit"
-              disabled={loading || !sessionReady}
+              disabled={loading}
               className="w-full rounded-xl bg-[#0f172a] py-4 font-black text-lg text-white transition active:scale-[0.99] disabled:opacity-60"
             >
               {loading ? 'Saving...' : 'Reset Password'}

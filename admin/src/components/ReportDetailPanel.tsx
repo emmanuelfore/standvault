@@ -68,11 +68,11 @@ const ReportDetailPanel: React.FC<ReportDetailPanelProps> = ({ isOpen, onClose, 
             {buyerInfo && (
                <div className="px-8 py-6 bg-primary-600/5 border-b border-white/5 flex items-center gap-6">
                   <div className="w-16 h-16 rounded-3xl bg-primary-600 flex items-center justify-center text-white text-xl font-black">
-                     {buyerInfo.first_name[0]}{buyerInfo.last_name[0]}
+                     {(buyerInfo.first_name?.[0] || '')}{(buyerInfo.last_name?.[0] || '')}
                   </div>
                   <div>
                      <h3 className="text-lg font-bold">{buyerInfo.first_name} {buyerInfo.last_name}</h3>
-                     <p className="text-secondary-500 text-sm font-medium">Stand {buyerInfo.stand?.stand_number} • {buyerInfo.email}</p>
+                     <p className="text-secondary-500 text-sm font-medium">Stand {buyerInfo.stand?.stand_number ?? '—'} • {buyerInfo.user?.email || buyerInfo.email || '—'}</p>
                   </div>
                </div>
             )}

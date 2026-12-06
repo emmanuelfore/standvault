@@ -15,7 +15,8 @@ const ForgotPassword = () => {
     setError('');
     try {
       await api.post('/auth/forgot-password', {
-        email,
+        email: email.trim(),
+        audience: 'buyer',
         redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}reset-password`
       });
       setSuccess(true);
@@ -31,7 +32,7 @@ const ForgotPassword = () => {
       <div className="w-full max-w-[430px] rounded-3xl bg-white p-6 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
         <div className="mb-8">
           <p className="text-[10px] font-black uppercase tracking-[0.24em] text-slate-500">StandVault</p>
-          <h1 className="text-3xl font-black mt-3">Forgot Password</h1>
+          <h1 className="mt-3 text-3xl font-black text-slate-900">Forgot Password</h1>
           <p className="text-slate-500 text-sm mt-2">Enter your email and the system will prepare a password reset for your portal account.</p>
         </div>
 
@@ -40,8 +41,8 @@ const ForgotPassword = () => {
             <div className="rounded-2xl border border-green-500/20 bg-green-500/10 p-4 text-green-700 flex items-start gap-3">
               <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Reset requested</p>
-                <p className="text-sm mt-1">If the account exists, a reset link will be sent. You can return to the login page once you have it.</p>
+                <p className="font-bold">Reset email sent</p>
+                <p className="text-sm mt-1">Check your inbox and spam folder for a link to reset your password.</p>
               </div>
             </div>
             <Link to="/login" className="inline-flex items-center gap-2 text-teal-600 font-bold hover:text-teal-700">

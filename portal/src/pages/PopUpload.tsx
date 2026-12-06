@@ -16,6 +16,7 @@ import {
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { resolveProofUrl, isImageProofUrl, isPdfProofUrl } from '../lib/proofUrl';
+import { computeVerifiedFeePaid, isFeeEntry } from '../lib/ledgerMath';
 import { cn } from '../lib/utils';
 import { Field, inputClass, Label, money, ScreenHeader, StatusChip } from '../components/MobileUI';
 
@@ -69,18 +70,27 @@ const PopUpload = () => {
 
   useEffect(() => {
     if (!buyerId) return;
+    let mounted = true;
     api
       .get(`/buyers/${buyerId}/ledger`)
       .then((response) => {
-        if (Array.isArray(response.data)) {
-          setFees(
-            response.data.filter(
-              (entry: any) => entry.is_verified && ['FEE', 'PENALTY'].includes(entry.entry_type)
-            )
-          );
-        }
+        if (!mounted || !Array.isArray(response.data)) return;
+        const entries = response.data;
+        const unpaidFees = entries
+          .filter((entry: any) => entry.is_verified && isFeeEntry(entry))
+          .map((fee: any) => {
+            const paid = computeVerifiedFeePaid(entries, fee.id);
+            const amount = Number(fee.amount || 0);
+            const remaining = Math.max(0, amount - paid);
+            return { ...fee, amount, paid, remaining };
+          })
+          .filter((fee: any) => fee.remaining > 0);
+        setFees(unpaidFees);
       })
       .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
   }, [buyerId]);
 
   useEffect(() => {
@@ -161,13 +171,14 @@ const PopUpload = () => {
       const fileUrl = uploadRes.data?.url;
       if (!fileUrl) throw new Error('Upload did not return a file URL. Please try again.');
 
+      const selectedFee = fees.find((fee) => fee.id === selectedFeeId);
       await api.post(`/buyers/${buyerId}/pop`, {
         amount: parsedAmount,
         payment_date: parsedDate.toISOString(),
         file_url: fileUrl,
         payment_method: paymentMethod,
         reference_number: reference.trim(),
-        notes: allocation === 'FEE' ? `For Fee: ${selectedFeeId}` : 'Installment Payment',
+        notes: allocation === 'FEE' ? `For Fee: ${selectedFee?.description || selectedFeeId}` : 'Installment Payment',
         allocation_type: allocation,
         ...(allocation === 'FEE' ? { allocation_target_id: selectedFeeId } : {}),
       });
@@ -230,10 +241,12 @@ const PopUpload = () => {
           <Label>Amount Paid ($)</Label>
           <input
             type="number"
+            step="0.01"
+            min="0.01"
             inputMode="decimal"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            placeholder="e.g. 1500"
+            placeholder="e.g. 1500.00"
             className={inputClass}
           />
         </Field>
@@ -299,7 +312,10 @@ const PopUpload = () => {
                   >
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-bold text-white">{fee.description}</span>
-                      <span className="text-xs font-semibold text-slate-500">${money(fee.amount)}</span>
+                      <span className="text-xs font-semibold text-slate-400">
+                        ${money(fee.remaining, 2)} remaining
+                        {fee.paid > 0 ? ` of $${money(fee.amount, 2)}` : ''}
+                      </span>
                     </span>
                     {selectedFeeId === fee.id && <Check size={18} className="shrink-0 text-teal-400" />}
                   </button>
@@ -341,18 +357,38 @@ const PopUpload = () => {
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,image/*"
                 className="hidden"
-                onChange={(e) => pickFile(e.target.files?.[0])}
+                onChange={(e) => {
+                  pickFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
               />
             </label>
           )}
           <div className="mt-3 flex gap-3">
             <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] py-3 text-xs font-bold text-slate-400">
               <Camera size={17} className="text-teal-600" /> Take Photo
-              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  pickFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
             </label>
             <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] py-3 text-xs font-bold text-slate-400">
               <ImageIcon size={17} className="text-teal-600" /> Upload File
-              <input type="file" accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,image/*" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  pickFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
             </label>
           </div>
         </Field>
@@ -373,7 +409,7 @@ const PopUpload = () => {
         </Field>
       </div>
 
-      <div className="fixed bottom-[84px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-white/5 bg-[#111827] px-6 py-4">
+      <div className="fixed bottom-[84px] left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-white/5 bg-[#111827] px-6 py-4 sm:max-w-2xl lg:static lg:mx-auto lg:max-w-xl lg:translate-x-0 lg:border-0">
         <button
           type="submit"
           disabled={loading || !file || !amount}

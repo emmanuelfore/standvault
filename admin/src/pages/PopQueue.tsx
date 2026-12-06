@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
+import { resolveProofUrl as getReachableProofUrl } from '../lib/proofUrl';
 import { useProject } from '../contexts/ProjectContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -27,6 +28,8 @@ interface PoPSubmission {
   stand_number: string;
   amount: number;
   date_submitted: string;
+  date_submitted_date: string;
+  date_submitted_time: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   file_url: string;
   rejection_count: number;
@@ -35,36 +38,6 @@ interface PoPSubmission {
 }
 
 const isPdfUrl = (url: string) => /\.pdf(?:[?#].*)?$/i.test(url);
-
-const getReachableProofUrl = (value?: string) => {
-  if (!value) return '';
-
-  const trimmed = value.trim();
-  const raw = /^https?:\/\//i.test(trimmed)
-    ? trimmed
-    : (() => {
-        try {
-          const parsed = JSON.parse(trimmed);
-          return typeof parsed?.uri === 'string' && /^https?:\/\//i.test(parsed.uri) ? parsed.uri : '';
-        } catch {
-          return '';
-        }
-      })();
-
-  if (!raw) return '';
-  // Stored proof URLs embed the API host from upload time (e.g. localhost),
-  // unreachable from other devices. Rewrite /uploads/ links to the live host.
-  try {
-    const parsed = new URL(raw);
-    if (parsed.pathname.startsWith('/uploads/')) {
-      const base = new URL(import.meta.env.VITE_API_URL || 'http://localhost:3000');
-      if (parsed.origin !== base.origin) return `${base.origin}${parsed.pathname}${parsed.search}`;
-    }
-    return raw;
-  } catch {
-    return raw;
-  }
-};
 
 const isLocalDeviceProof = (value?: string) => {
   if (!value) return false;
@@ -77,28 +50,16 @@ const isLocalDeviceProof = (value?: string) => {
   }
 };
 
-const validateProofBeforeApproval = async (value?: string) => {
-  const proofUrl = getReachableProofUrl(value);
-  if (!proofUrl) {
-    return 'Proof file is not available. Ask the purchaser to re-upload it from the updated mobile app.';
-  }
-
+const validateProofBeforeApproval = async (submissionId: string) => {
   try {
-    const response = await fetch(proofUrl);
-    const contentType = response.headers.get('content-type') || '';
-
-    if (response.ok && (contentType.startsWith('image/') || contentType.includes('application/pdf'))) {
-      return '';
-    }
-
-    const body = await response.text().catch(() => '');
-    if (body.includes('"uri":"file://') || body.includes('"uri": "file://')) {
-      return 'This proof was not uploaded correctly. Ask the purchaser to re-upload it from the updated mobile app before approving.';
-    }
-
-    return 'Proof file is not a valid image or PDF. Ask the purchaser to re-upload it.';
-  } catch {
-    return 'Unable to verify the proof file. Ask the purchaser to re-upload it.';
+    await api.get(`/pop/${submissionId}/proof-status`);
+    return '';
+  } catch (err: any) {
+    return (
+      err.response?.data?.error ||
+      err.response?.data?.message ||
+      'Unable to verify the proof file. Ask the purchaser to re-upload it.'
+    );
   }
 };
 
@@ -187,13 +148,19 @@ const PopQueue = () => {
   const isProcessing = processingAction !== null;
 
   const fetchQueue = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setSubmissions([]);
+      setSelectedSubmission(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const response = await api.get(`/projects/${selectedProject.id}/pop/queue`);
       const list = Array.isArray(response.data) ? response.data : [];
       const mapped = list.filter((s: any) => s?.buyer).map((s: any) => {
         const created = s.created_at ? new Date(s.created_at) : null;
+        const validDate = created && !Number.isNaN(created.getTime());
         const amount = Number(s.amount);
         return {
           id: s.id,
@@ -201,7 +168,9 @@ const PopQueue = () => {
           buyer_name: `${s.buyer.first_name ?? ''} ${s.buyer.last_name ?? ''}`.trim() || 'Unknown buyer',
           stand_number: s.buyer.stand?.stand_number ?? '—',
           amount: Number.isFinite(amount) ? amount : 0,
-          date_submitted: created && !Number.isNaN(created.getTime()) ? created.toLocaleString() : '—',
+          date_submitted: validDate ? created.toLocaleString() : '—',
+          date_submitted_date: validDate ? created.toLocaleDateString() : '—',
+          date_submitted_time: validDate ? created.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
           status: s.status,
           file_url: s.file_url,
           rejection_count: s.rejection_count || 0,
@@ -268,13 +237,14 @@ const PopQueue = () => {
   const handleApprove = async (submission: PoPSubmission, openStatement = false) => {
     setProcessingAction(openStatement ? 'approve-open' : 'approve');
     try {
-      const proofError = await validateProofBeforeApproval(submission.file_url);
+      const proofError = await validateProofBeforeApproval(submission.id);
       if (proofError) {
         alert(proofError);
         return;
       }
 
       await api.post(`/pop/${submission.id}/approve`);
+      window.dispatchEvent(new Event("project-actions:changed"));
       setSubmissions(prev => prev.filter(s => s.id !== submission.id));
       setSelectedSubmission(null);
       if (openStatement) {
@@ -293,6 +263,7 @@ const PopQueue = () => {
     setProcessingAction('reject');
     try {
       await api.post(`/pop/${id}/reject`, { reason: rejectReason });
+      window.dispatchEvent(new Event("project-actions:changed"));
       setSubmissions(prev => prev.filter(s => s.id !== id));
       setSelectedSubmission(null);
       setRejectReason('');
@@ -303,6 +274,20 @@ const PopQueue = () => {
       setProcessingAction(null);
     }
   };
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Proof of Payment Queue</h1>
+          <p className="text-secondary-400 mt-1">Review and approve proof of payment submissions from purchasers.</p>
+        </div>
+        <div className="glass rounded-3xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -383,8 +368,8 @@ const PopQueue = () => {
                 </div>
               </div>
               <div className="text-right">
-                <p className="text-[10px] text-secondary-500 uppercase font-black tracking-widest">{sub.date_submitted.split(' ')[0]}</p>
-                <p className="text-xs text-secondary-400 mt-0.5">{sub.date_submitted.split(' ')[1]}</p>
+                <p className="text-[10px] text-secondary-500 uppercase font-black tracking-widest">{sub.date_submitted_date}</p>
+                <p className="text-xs text-secondary-400 mt-0.5">{sub.date_submitted_time}</p>
               </div>
             </div>
               ))}
@@ -450,9 +435,9 @@ const PopQueue = () => {
                   <div className="grid grid-cols-2 gap-6">
                     <div className="flex flex-col gap-1">
                       <p className="text-xs text-secondary-500 font-bold uppercase tracking-widest">Amount Reported</p>
-                      <div className="flex items-center gap-2">
-                        <DollarSign size={16} className="text-green-400" />
-                        <h4 className="text-xl font-bold">${selectedSubmission.amount.toLocaleString()}</h4>
+                      <div className="flex items-center gap-1.5">
+                        <DollarSign size={16} className="text-green-400" aria-hidden="true" />
+                        <h4 className="text-xl font-bold">{selectedSubmission.amount.toLocaleString()}</h4>
                       </div>
                     </div>
                     <div className="flex flex-col gap-1">

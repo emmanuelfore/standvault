@@ -16,6 +16,7 @@ import {
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { resolveProofUrl, isImageProofUrl, isPdfProofUrl } from '../lib/proofUrl';
+import { computeVerifiedFeePaid, isFeeEntry } from '../lib/ledgerMath';
 import { cn } from '../lib/utils';
 import { EmptyState, money, ScreenHeader, Spinner } from '../components/MobileUI';
 
@@ -28,6 +29,10 @@ const dateOptions = () => {
     { label: 'End of 2024', date: new Date(2024, 11, 31) },
   ];
 };
+
+const escapeHtml = (value: string) => value.replace(/[&<>"\x27]/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x27": "&#39;",
+}[character] ?? character));
 
 const shortDate = (value: any) => {
   const date = value ? new Date(value) : null;
@@ -81,11 +86,12 @@ const PaymentHistory = () => {
     const limit = new Date(asAt);
     limit.setHours(23, 59, 59, 999);
     const before = (entry: any) => {
-      const value = new Date(entry?.effective_date || entry?.created_at || entry?.payment_date);
+      const value = new Date(entry?.effective_date || entry?.payment_date || entry?.created_at);
       return !Number.isNaN(value.getTime()) && value <= limit;
     };
 
     const relevantLedger = ledger.filter(before);
+    const linkedProofs = new Map(pops.filter((proof) => proof.ledger_entry_id).map((proof) => [proof.ledger_entry_id, proof.file_url]));
     const contractValue = Number(
       dashboard?.total_price || Number(buyer?.stand?.size_sqm || 0) * Number(buyer?.stand?.price_per_sqm || 0) || 0
     );
@@ -97,11 +103,9 @@ const PaymentHistory = () => {
       if (entry.entry_type === 'REVERSAL') totalPaid -= Number(entry.amount || 0);
     });
 
-    const feeEntries = relevantLedger.filter((entry) => ['FEE', 'PENALTY', 'CHARGE'].includes(entry.entry_type));
+    const feeEntries = relevantLedger.filter(isFeeEntry);
     const fees = feeEntries.map((fee) => {
-      const paid = relevantLedger
-        .filter((payment) => payment.entry_type === 'PAYMENT' && payment.allocation_target_id === fee.id)
-        .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+      const paid = computeVerifiedFeePaid(relevantLedger, fee.id);
       const amount = Number(fee.amount || 0);
       const remaining = Math.max(0, amount - paid);
       let status = remaining === 0 ? 'SETTLED' : paid > 0 ? 'PARTIAL' : 'OUTSTANDING';
@@ -116,19 +120,21 @@ const PaymentHistory = () => {
     const transactions = [
       ...relevantLedger.map((entry) => ({
         id: String(entry.id ?? `ledger-${Math.random()}`),
-        sourceType: 'LEDGER',
+        sourceType: 'LEDGER' as const,
+        isVerified: Boolean(entry.is_verified),
         entry_type: entry.entry_type,
         description: entry.description || (entry.entry_type === 'PAYMENT' ? 'Payment' : 'Charge'),
         amount: Number(entry.amount || 0),
         effective_date: entry.effective_date || entry.created_at,
         payment_method: entry.payment_method,
         status: entry.status || (entry.is_verified ? 'VERIFIED' : 'PENDING'),
-        proof_url: entry.proof_url || entry.file_url,
+        proof_url: entry.proof_url || entry.file_url || entry.pop_submissions?.find((proof: { file_url?: string }) => proof.file_url)?.file_url || linkedProofs.get(entry.id),
         isDeposit: Boolean(entry.is_deposit),
       })),
-      ...pops.filter(before).map((sub) => ({
+      ...pops.filter((sub) => !sub.ledger_entry_id && before(sub)).map((sub) => ({
         id: String(sub.id ?? `pop-${Math.random()}`),
-        sourceType: 'POP',
+        sourceType: 'POP' as const,
+        isVerified: false,
         entry_type: 'PAYMENT',
         description: sub.notes || 'Proof of Payment Submission',
         amount: Number(sub.amount || 0),
@@ -153,10 +159,13 @@ const PaymentHistory = () => {
   }, [asAt, buyer, dashboard, ledger, pops]);
 
   const downloadStatement = () => {
-    const rows = statement.transactions
+    const verifiedLedgerTransactions = statement.transactions.filter(
+      (tx) => tx.sourceType === 'LEDGER' && tx.isVerified
+    );
+    const rows = verifiedLedgerTransactions
       .map(
         (tx) =>
-          `<tr><td>${shortDate(tx.effective_date)}</td><td>${tx.description}</td><td style="text-align:right">${
+          `<tr><td>${shortDate(tx.effective_date)}</td><td>${escapeHtml(tx.description)}</td><td style="text-align:right">${
             tx.entry_type === 'PAYMENT' ? '' : `$${money(tx.amount, 2)}`
           }</td><td style="text-align:right;color:#16a34a">${
             tx.entry_type === 'PAYMENT' ? `$${money(tx.amount, 2)}` : ''
@@ -225,30 +234,30 @@ const PaymentHistory = () => {
           <>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Price</p>
-              <p className="mt-0.5 text-sm font-black text-white">${money(statement.contractValue)}</p>
+              <p className="mt-0.5 text-sm font-black text-white">${money(statement.contractValue, 2)}</p>
             </div>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Paid</p>
-              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.totalPaid)}</p>
+              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.totalPaid, 2)}</p>
             </div>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Balance</p>
-              <p className="mt-0.5 text-sm font-black text-indigo-400">${money(statement.balance)}</p>
+              <p className="mt-0.5 text-sm font-black text-indigo-400">${money(statement.balance, 2)}</p>
             </div>
           </>
         ) : (
           <>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Total fees</p>
-              <p className="mt-0.5 text-sm font-black text-white">${money(statement.totalFeeCharges)}</p>
+              <p className="mt-0.5 text-sm font-black text-white">${money(statement.totalFeeCharges, 2)}</p>
             </div>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Fees paid</p>
-              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.feesPaid)}</p>
+              <p className="mt-0.5 text-sm font-black text-emerald-400">${money(statement.feesPaid, 2)}</p>
             </div>
             <div className="flex-1">
               <p className="text-[8px] font-black uppercase tracking-widest text-slate-500">Outstanding</p>
-              <p className="mt-0.5 text-sm font-black text-red-400">${money(statement.outstandingFees)}</p>
+              <p className="mt-0.5 text-sm font-black text-red-400">${money(statement.outstandingFees, 2)}</p>
             </div>
           </>
         )}
@@ -291,10 +300,15 @@ const PaymentHistory = () => {
               return (
                 <div
                   key={tx.id}
-                  className="mb-3.5 flex gap-4 rounded-3xl border border-white/5 bg-white/[0.02] p-4"
+                  className={cn(
+                    'mb-3.5 flex gap-4 rounded-3xl border p-4',
+                    isRejected ? 'border-red-500/15 bg-red-500/[0.03] opacity-75' : 'border-white/5 bg-white/[0.02]'
+                  )}
                 >
                   <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/5">
-                    {isPayment ? (
+                    {isRejected ? (
+                      <XCircle size={24} color="#ef4444" />
+                    ) : isPayment ? (
                       <ArrowUpCircle size={24} color={isPending ? '#f59e0b' : '#22c55e'} />
                     ) : (
                       <ArrowDownCircle size={24} color="#ef4444" />
@@ -302,11 +316,22 @@ const PaymentHistory = () => {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-3">
-                      <p className="min-w-0 flex-1 truncate text-[15px] font-extrabold text-white">
+                      <p className={cn('min-w-0 flex-1 truncate text-[15px] font-extrabold', isRejected ? 'text-slate-400' : 'text-white')}>
                         {tx.isDeposit ? 'Deposit Paid' : tx.description}
                       </p>
-                      <p className={cn('shrink-0 text-base font-black', isPayment ? 'text-emerald-400' : 'text-red-400')}>
-                        {isPayment ? '+' : '-'}${money(tx.amount)}
+                      <p
+                        className={cn(
+                          'shrink-0 text-base font-black',
+                          isRejected
+                            ? 'text-red-400/80 line-through'
+                            : isPayment
+                              ? isPending
+                                ? 'text-amber-300'
+                                : 'text-emerald-400'
+                              : 'text-red-400'
+                        )}
+                      >
+                        {isRejected ? `$${money(tx.amount, 2)}` : `${isPayment ? '+' : '-'}$${money(tx.amount, 2)}`}
                       </p>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
@@ -360,7 +385,7 @@ const PaymentHistory = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-3">
                     <p className="min-w-0 flex-1 truncate text-[15px] font-extrabold text-white">{fee.name}</p>
-                    <p className="shrink-0 text-base font-black text-white">${money(fee.amount)}</p>
+                    <p className="shrink-0 text-base font-black text-white">${money(fee.amount, 2)}</p>
                   </div>
                   <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/5">
                     <div
@@ -371,7 +396,7 @@ const PaymentHistory = () => {
                   <div className="mt-2 flex items-end justify-between gap-2">
                     <div>
                       <p className="text-[11px] font-semibold text-slate-400">
-                        Paid: ${money(fee.paid)} • Rem: ${money(fee.remaining)}
+                        Paid: ${money(fee.paid, 2)} • Rem: ${money(fee.remaining, 2)}
                       </p>
                       <p className="mt-0.5 text-[10px] font-bold text-slate-600">{shortDate(fee.effective_date || fee.created_at)}</p>
                     </div>

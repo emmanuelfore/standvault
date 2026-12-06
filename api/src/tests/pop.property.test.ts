@@ -8,6 +8,15 @@ import { PopService } from '../services/pop.services';
 import { prisma } from '../db';
 import { PopStatus } from '@prisma/client';
 
+vi.mock('../lib/proof-files', () => ({
+  validateStoredProof: vi.fn(async () => {}),
+  signPopRecord: vi.fn((record: any) => record),
+  signProofUrl: vi.fn((url: any) => url),
+}));
+vi.mock('../services/schedule.services', () => ({
+  ScheduleService: { recalculateAllocations: vi.fn(async () => {}) }
+}));
+
 vi.mock('../services/milestone.services', () => ({
   MilestoneService: {
     evaluatePaymentMilestones: vi.fn(async () => {})
@@ -16,7 +25,13 @@ vi.mock('../services/milestone.services', () => ({
 
 vi.mock('../db', () => ({
   prisma: {
-    pop_submissions: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    pop_submissions: {
+      create: vi.fn(),
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn()
+    },
     ledger_entries: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     notifications: { create: vi.fn(), createMany: vi.fn() },
     buyers: { findUnique: vi.fn(), findMany: vi.fn() },
@@ -31,6 +46,8 @@ vi.mock('../db', () => ({
 describe('Proof of Payment Property Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.pop_submissions.create).mockResolvedValue({ id: 'proof-1' } as any);
+    vi.mocked(prisma.pop_submissions.updateMany).mockResolvedValue({ count: 1 });
   });
 
   it('Property 20: PoP submission enters queue as Pending', async () => {
@@ -111,6 +128,15 @@ describe('Proof of Payment Property Tests', () => {
     );
   });
 
+  it('does not post a ledger entry when another reviewer already claimed the proof', async () => {
+    vi.mocked(prisma.pop_submissions.findUnique).mockResolvedValue({
+      id: 'proof-1', status: PopStatus.PENDING, file_url: 'http://localhost/uploads/file-1-1.pdf',
+    } as any);
+    vi.mocked(prisma.pop_submissions.updateMany).mockResolvedValueOnce({ count: 0 });
+    await expect(PopService.approvePop('proof-1', 'admin-1')).rejects.toMatchObject({ status: 409 });
+    expect(prisma.ledger_entries.create).not.toHaveBeenCalled();
+  });
+
   it('Property 22: PoP rejection notifies buyer with reason', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -126,12 +152,13 @@ describe('Proof of Payment Property Tests', () => {
           };
 
           vi.mocked(prisma.pop_submissions.findUnique).mockResolvedValue(mockPop as any);
+          vi.mocked(prisma.pop_submissions.findUniqueOrThrow).mockResolvedValue(mockPop as any);
 
           await PopService.rejectPop(submissionId, reason);
 
-          expect(prisma.pop_submissions.update).toHaveBeenCalledWith(
+          expect(prisma.pop_submissions.updateMany).toHaveBeenCalledWith(
              expect.objectContaining({
-                where: { id: submissionId },
+                where: { id: submissionId, status: PopStatus.PENDING },
                 data: expect.objectContaining({
                    status: PopStatus.REJECTED,
                    rejection_reason: reason

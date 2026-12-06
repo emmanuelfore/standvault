@@ -12,7 +12,7 @@ export const ProtectedRoute = () => {
     );
   }
 
-  if (!user) {
+  if (!user || user.role === 'BUYER') {
     return <Navigate to="/login" replace />;
   }
 

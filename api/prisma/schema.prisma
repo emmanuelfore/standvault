@@ -41,6 +41,31 @@ model projects {
   stands      stands[]
   reconciliation_periods reconciliation_periods[]
   additional_charge_batches additional_charge_batches[]
+  subscription workspace_subscriptions?
+}
+
+model platform_activity {
+  id           String   @id @default(uuid())
+  kind         String
+  email        String?
+  organization String?
+  created_at   DateTime @default(now())
+
+  @@index([kind, created_at])
+}
+
+model workspace_subscriptions {
+  project_id   String   @id
+  plan         String
+  currency     String
+  amount       Decimal  @db.Decimal(12, 2)
+  billing_cycle String
+  status       String
+  next_due     DateTime @db.Date
+  last_paid_at DateTime?
+  updated_at   DateTime @updatedAt
+
+  project projects @relation(fields: [project_id], references: [id], onDelete: Cascade)
 }
 
 model project_configs {

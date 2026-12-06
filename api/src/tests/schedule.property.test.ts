@@ -49,11 +49,17 @@ describe('Schedule Generation Property Tests', () => {
           vi.clearAllMocks();
           vi.mocked(prisma.buyers.findUnique).mockResolvedValue({
             id: 'buyer-1',
+            project_config_id: 'cfg-1',
+            stand_id: 'stand-1',
             stand: mockStand,
             config: mockConfig,
             schedules: []
           } as any);
+          vi.mocked(prisma.project_configs.findFirst).mockResolvedValue(mockConfig as any);
+          vi.mocked(prisma.stands.findUnique).mockResolvedValue(mockStand as any);
+          vi.mocked(prisma.instalment_schedules.findFirst).mockResolvedValue(null);
           vi.mocked(prisma.instalment_schedules.create).mockResolvedValue({ id: 'sched-1' } as any);
+          vi.mocked(prisma.ledger_entries.findMany).mockResolvedValue([]);
 
           await ScheduleService.initializeSchedule('buyer-1');
 

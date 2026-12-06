@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.preventBuyerFinancialMutation = exports.requireProjectIsolation = exports.requireBuyerIsolation = exports.requireRole = void 0;
+exports.preventBuyerFinancialMutation = exports.requireDocumentProjectAccess = exports.requireProofProjectAccess = exports.requireProjectIsolation = exports.requireBuyerIsolation = exports.requireRole = void 0;
 const db_1 = require("../db");
 const requireRole = (allowedRoles) => {
     return async (req, res, next) => {
@@ -12,47 +12,73 @@ const requireRole = (allowedRoles) => {
     };
 };
 exports.requireRole = requireRole;
+const assignedBuyerScope = (userId) => ({
+    stand: { project: { admins: { some: { user_id: userId } } } },
+});
+async function denyAccess(req, res, reason) {
+    await logUnauthorizedAccess(req, reason);
+    res.status(403).json({ message: 'Forbidden' });
+}
 const requireBuyerIsolation = async (req, res, next) => {
-    if (req.user.role === 'SYSTEM_ADMIN' || req.user.role === 'PROJECT_ADMIN') {
+    const buyerId = req.params.buyer_id;
+    if (typeof buyerId !== 'string' || !buyerId) {
+        res.status(400).json({ message: 'buyer_id is required' });
+        return;
+    }
+    const user = req.user;
+    if (user?.role === 'SYSTEM_ADMIN' || (user?.role === 'BUYER' && user.buyerId === buyerId))
         return next();
-    }
-    const requestedBuyerId = req.params.buyer_id || req.body?.buyer_id;
-    if (!requestedBuyerId) {
-        return next(); // or block? Depends on route context. Assume we pass if no target is specified, letting business logic fail, but safely we should check if buyer profile matches
-    }
-    const buyer = await db_1.prisma.buyers.findUnique({ where: { user_id: req.user.userId } });
-    if (!buyer || buyer.id !== requestedBuyerId) {
-        await logUnauthorizedAccess(req, 'BUYER_ISOLATION');
-        return res.status(403).json({ message: 'Forbidden' });
-    }
-    next();
+    if (user?.role === 'PROJECT_ADMIN' && await db_1.prisma.buyers.findFirst({
+        where: { id: buyerId, ...assignedBuyerScope(user.userId) },
+        select: { id: true },
+    }))
+        return next();
+    await denyAccess(req, res, 'BUYER_ISOLATION');
 };
 exports.requireBuyerIsolation = requireBuyerIsolation;
 const requireProjectIsolation = async (req, res, next) => {
-    if (req.user.role === 'SYSTEM_ADMIN') {
+    const projectId = req.params.id || req.params.project_id || req.body?.project_id;
+    if (typeof projectId !== 'string' || !projectId) {
+        res.status(400).json({ message: 'project_id is required' });
+        return;
+    }
+    const user = req.user;
+    if (user?.role === 'SYSTEM_ADMIN')
         return next();
-    }
-    const requestedProjectId = req.params.id || req.params.project_id || req.body?.project_id;
-    if (!requestedProjectId) {
+    if (user?.role === 'PROJECT_ADMIN' && await db_1.prisma.project_admin_assignments.findUnique({
+        where: { project_id_user_id: { project_id: projectId, user_id: user.userId } },
+        select: { project_id: true },
+    }))
         return next();
-    }
-    if (req.user.role === 'PROJECT_ADMIN') {
-        const assignment = await db_1.prisma.project_admin_assignments.findUnique({
-            where: {
-                project_id_user_id: {
-                    project_id: requestedProjectId,
-                    user_id: req.user.userId
-                }
-            }
-        });
-        if (!assignment) {
-            await logUnauthorizedAccess(req, 'PROJECT_ISOLATION');
-            return res.status(403).json({ message: 'Forbidden' });
-        }
-    }
-    next();
+    await denyAccess(req, res, 'PROJECT_ISOLATION');
 };
 exports.requireProjectIsolation = requireProjectIsolation;
+const requireProofProjectAccess = async (req, res, next) => {
+    const user = req.user;
+    if (user?.role === 'SYSTEM_ADMIN')
+        return next();
+    const id = req.params.submission_id;
+    if (user?.role === 'PROJECT_ADMIN' && typeof id === 'string' && id && await db_1.prisma.pop_submissions.findFirst({
+        where: { id, buyer: assignedBuyerScope(user.userId) },
+        select: { id: true },
+    }))
+        return next();
+    await denyAccess(req, res, 'PROJECT_ISOLATION');
+};
+exports.requireProofProjectAccess = requireProofProjectAccess;
+const requireDocumentProjectAccess = async (req, res, next) => {
+    const user = req.user;
+    if (user?.role === 'SYSTEM_ADMIN')
+        return next();
+    const id = req.params.doc_id;
+    if (user?.role === 'PROJECT_ADMIN' && typeof id === 'string' && id && await db_1.prisma.documents.findFirst({
+        where: { id, buyer: assignedBuyerScope(user.userId) },
+        select: { id: true },
+    }))
+        return next();
+    await denyAccess(req, res, 'PROJECT_ISOLATION');
+};
+exports.requireDocumentProjectAccess = requireDocumentProjectAccess;
 const preventBuyerFinancialMutation = async (req, res, next) => {
     if (req.user.role === 'BUYER' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
         // If route implies financial mutation
@@ -78,7 +104,7 @@ const logUnauthorizedAccess = async (req, reason) => {
                 action: 'UNAUTHORIZED_ACCESS',
                 entity_type: 'ROUTE',
                 entity_id: req.originalUrl || req.url,
-                details: { reason, method: req.method, body: req.body },
+                details: { reason, method: req.method },
                 ip_address: req.ip || null,
             }
         });

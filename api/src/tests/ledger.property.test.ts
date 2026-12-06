@@ -59,12 +59,12 @@ describe('Ledger Management Property Tests', () => {
           expect(prisma.ledger_entries.create).toHaveBeenCalledWith(
             expect.objectContaining({
               data: expect.objectContaining({
-                buyer_id: buyerId,
+                buyer: { connect: { id: buyerId } },
                 amount: payload.amount,
                 entry_type: 'PAYMENT',
                 description: payload.description,
                 effective_date: payload.effective_date,
-                created_by: userId,
+                creator: { connect: { id: userId } },
                 is_verified: true
               })
             })
@@ -89,14 +89,20 @@ describe('Ledger Management Property Tests', () => {
         async (payload, buyerId, userId) => {
           vi.clearAllMocks();
           
-          vi.mocked(prisma.ledger_entries.findUnique).mockResolvedValue({ id: payload.reverses_id } as any);
+          vi.mocked(prisma.ledger_entries.findUnique).mockResolvedValue({
+            id: payload.reverses_id,
+            entry_type: 'PAYMENT',
+            is_verified: true,
+            amount: new Prisma.Decimal(payload.amount),
+            allocation_type: 'STAND'
+          } as any);
 
           await LedgerService.addReversal(buyerId, payload, userId);
 
           expect(prisma.ledger_entries.create).toHaveBeenCalledWith(
             expect.objectContaining({
               data: expect.objectContaining({
-                buyer_id: buyerId,
+                buyer: { connect: { id: buyerId } },
                 entry_type: 'REVERSAL',
                 reverses_id: payload.reverses_id,
                 description: payload.description

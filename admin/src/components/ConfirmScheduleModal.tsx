@@ -32,8 +32,9 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
            
            if (bRes.data.stand?.project_id) {
               const pRes = await api.get(`/projects/${bRes.data.stand.project_id}`);
-              setProjectConfig(pRes.data.config);
-              setCustomInstalments(pRes.data.config.instalments_max.toString());
+              const cfg = pRes.data.configs?.[0] ?? pRes.data.config ?? null;
+              setProjectConfig(cfg);
+              setCustomInstalments(cfg?.instalments_max != null ? cfg.instalments_max.toString() : '');
            }
          } catch (err) {
            console.error('Failed to fetch modal context', err);
@@ -54,8 +55,8 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
       await api.post(`/buyers/${buyerId}/schedule`, {
         start_date: startDate,
         deposit_date: depositDate,
-        customDeposit: customDeposit ? Number(customDeposit) : undefined,
-        customInstalments: customInstalments ? Number(customInstalments) : undefined
+        customDeposit: customDeposit !== '' ? Number(customDeposit) : undefined,
+        customInstalments: customInstalments !== '' ? Number(customInstalments) : undefined
       });
       
       setSuccess(true);
@@ -81,10 +82,15 @@ const ConfirmScheduleModal: React.FC<ConfirmScheduleModalProps> = ({ isOpen, onC
     if (!buyer?.stand || !projectConfig) return null;
     const stand = buyer.stand;
     const totalPrice = Number(stand.size_sqm) * Number(stand.price_per_sqm);
-    const deposit = Number(customDeposit) || (totalPrice * projectConfig.deposit_pct / 100);
-    const principal = totalPrice - deposit;
-    const periods = Number(customInstalments) || projectConfig.instalments_max;
-    const estimatedMonthly = periods > 0 ? (principal / periods) : 0;
+    const defaultDeposit =
+      projectConfig.deposit_type === 'FIXED'
+        ? Number(projectConfig.deposit_amount || 0)
+        : totalPrice * (Number(projectConfig.deposit_pct || 0) / 100);
+    const deposit = customDeposit !== '' ? Number(customDeposit) : defaultDeposit;
+    const principal = Math.max(0, totalPrice - deposit);
+    const periods = customInstalments !== '' ? Number(customInstalments) : Number(projectConfig.instalments_max || 0);
+    const interestRate = Number(projectConfig.interest_rate || 0);
+    const estimatedMonthly = periods > 0 ? (principal * (1 + interestRate / 100)) / periods : 0;
 
     return { totalPrice, deposit, principal, periods, estimatedMonthly };
   };

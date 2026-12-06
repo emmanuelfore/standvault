@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReportService = void 0;
+const audit_services_1 = require("./audit.services");
 const db_1 = require("../db");
 const schedule_services_1 = require("./schedule.services");
 const sync_1 = require("csv-stringify/sync");
@@ -49,11 +50,44 @@ class ReportService {
         });
         return closed ? 'PROVISIONAL DATA: An open reconciliation period exists.' : null;
     }
+    static parseOptionalDate(raw, fallback) {
+        if (!raw || typeof raw !== 'string')
+            return fallback;
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) {
+            throw { status: 400, message: `Invalid date filter: "${raw}"` };
+        }
+        return d;
+    }
+    static sanitizeFilename(raw) {
+        const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+        return cleaned || 'report';
+    }
     static async generateReport(type, projectId, format, res, query = {}) {
+        const allowedTypes = new Set([
+            'defaulters',
+            'collection_summary',
+            'collection-summary',
+            'aged-debt',
+            'project-summary',
+            'stand-registry',
+            'cashflow',
+            'audit-log',
+            'verification-report',
+            'month-end',
+            'collections-breakdown',
+        ]);
+        if (!allowedTypes.has(type)) {
+            throw { status: 400, message: `Unsupported report type: ${type}` };
+        }
+        const safeFilePrefix = this.sanitizeFilename(type);
         const notice = await this.getNotice(projectId);
-        const startDate = query.startDate ? new Date(query.startDate) : new Date(0);
-        const endDate = query.endDate ? new Date(query.endDate) : new Date();
-        const status = query.status !== 'ALL' ? query.status : null;
+        const startDate = this.parseOptionalDate(query.startDate, new Date(0));
+        const endDate = this.parseOptionalDate(query.endDate, new Date());
+        if (query.endDate && /^\d{4}-\d{2}-\d{2}$/.test(String(query.endDate))) {
+            endDate.setUTCHours(23, 59, 59, 999);
+        }
+        const status = query.status && query.status !== 'ALL' ? String(query.status) : null;
         // Abstracting report data fetching
         let headers = [];
         let rows = [];
@@ -76,11 +110,14 @@ class ReportService {
                 }
             }
         }
-        else if (type === 'collection_summary') {
+        else if (type === 'collection_summary' || type === 'collection-summary') {
             title = 'Collection Summary';
             headers = ['Buyer ID', 'Name', 'Total Expected', 'Total Paid', 'Outstanding'];
             const buyers = await db_1.prisma.buyers.findMany({
-                where: { stand: { project_id: projectId } },
+                where: {
+                    stand: { project_id: projectId },
+                    ...(status ? { payment_status: status } : {})
+                },
                 include: { stand: true }
             });
             for (const b of buyers) {
@@ -131,13 +168,20 @@ class ReportService {
             headers = ['Financial Metric', 'Value'];
             const totalStands = await db_1.prisma.stands.count({ where: { project_id: projectId } });
             const soldStands = await db_1.prisma.stands.count({ where: { project_id: projectId, status: 'SOLD' } });
-            const collectedAgg = await db_1.prisma.ledger_entries.aggregate({
-                where: { buyer: { stand: { project_id: projectId } }, entry_type: 'PAYMENT', is_verified: true },
-                _sum: { amount: true }
-            });
+            const [collectedAgg, reversedAgg] = await Promise.all([
+                db_1.prisma.ledger_entries.aggregate({
+                    where: { buyer: { stand: { project_id: projectId } }, entry_type: 'PAYMENT', is_verified: true },
+                    _sum: { amount: true }
+                }),
+                db_1.prisma.ledger_entries.aggregate({
+                    where: { buyer: { stand: { project_id: projectId } }, entry_type: 'REVERSAL', is_verified: true },
+                    _sum: { amount: true }
+                }),
+            ]);
+            const netInflow = Number(collectedAgg._sum.amount || 0) - Number(reversedAgg._sum.amount || 0);
             rows.push(['Total Portfolio Units', totalStands.toString()]);
             rows.push(['Portfolio Absorption (Sold)', soldStands.toString()]);
-            rows.push(['Total Cash Inflow', collectedAgg._sum.amount?.toString() || '0.00']);
+            rows.push(['Total Cash Inflow', netInflow.toFixed(2)]);
         }
         else if (type === 'stand-registry') {
             title = 'Stand Allocation Registry';
@@ -154,20 +198,24 @@ class ReportService {
         else if (type === 'cashflow') {
             title = '12-Month Cashflow Projection';
             headers = ['Month', 'Expected Collections', 'Cumulative Total'];
+            const now = new Date();
+            const start = new Date(now.getFullYear(), now.getMonth(), 1);
+            const end = new Date(now.getFullYear(), now.getMonth() + 12, 1);
+            const periods = await db_1.prisma.instalment_periods.findMany({
+                where: {
+                    schedule: { buyer: { stand: { project_id: projectId } }, status: 'ACTIVE' },
+                    due_date: { gte: start, lt: end },
+                },
+                select: { due_date: true, total_expected: true },
+            });
+            const totals = Array(12).fill(0);
+            for (const { due_date, total_expected } of periods) {
+                const index = (due_date.getFullYear() - now.getFullYear()) * 12 + due_date.getMonth() - now.getMonth();
+                totals[index] += Number(total_expected);
+            }
             let cumulative = 0;
-            for (let i = 0; i < 12; i++) {
-                const d = new Date();
-                d.setMonth(d.getMonth() + i);
-                const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
-                const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-                const mAgg = await db_1.prisma.instalment_periods.aggregate({
-                    where: {
-                        schedule: { stand: { project_id: projectId }, status: 'ACTIVE' },
-                        due_date: { gte: mStart, lte: mEnd }
-                    },
-                    _sum: { total_expected: true }
-                });
-                const amount = Number(mAgg._sum.total_expected || 0);
+            for (const [index, amount] of totals.entries()) {
+                const mStart = new Date(now.getFullYear(), now.getMonth() + index, 1);
                 cumulative += amount;
                 rows.push([
                     mStart.toLocaleString('default', { month: 'long', year: 'numeric' }),
@@ -177,14 +225,9 @@ class ReportService {
             }
         }
         else if (type === 'audit-log') {
-            title = 'System Administrative Audit Trail';
+            title = 'Project Administrative Audit Trail';
             headers = ['Timestamp', 'Admin User', 'Action', 'Entity', 'Details'];
-            const logs = await db_1.prisma.audit_log.findMany({
-                where: { created_at: { gte: startDate, lte: endDate } },
-                include: { user: true },
-                orderBy: { created_at: 'desc' },
-                take: 500
-            });
+            const logs = await audit_services_1.AuditService.getLogs(projectId, { startDate, endDate, limit: 500 });
             for (const l of logs) {
                 rows.push([
                     l.created_at.toISOString().split('T')[0],
@@ -223,16 +266,22 @@ class ReportService {
             headers = ['Category', 'Opening Balance', 'Period Activity', 'Closing Balance'];
             const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
             const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-            // Simplistic reconciliation for now: Payments vs Charges in period
-            const payments = await db_1.prisma.ledger_entries.aggregate({
-                where: { buyer: { stand: { project_id: projectId } }, entry_type: 'PAYMENT', is_verified: true, effective_date: { gte: mStart, lte: mEnd } },
-                _sum: { amount: true }
-            });
-            const charges = await db_1.prisma.ledger_entries.aggregate({
-                where: { buyer: { stand: { project_id: projectId } }, entry_type: { in: ['FEE', 'PENALTY'] }, effective_date: { gte: mStart, lte: mEnd } },
-                _sum: { amount: true }
-            });
-            rows.push(['Buyer Collections', '0.00', payments._sum.amount?.toString() || '0.00', payments._sum.amount?.toString() || '0.00']);
+            const [payments, reversals, charges] = await Promise.all([
+                db_1.prisma.ledger_entries.aggregate({
+                    where: { buyer: { stand: { project_id: projectId } }, entry_type: 'PAYMENT', is_verified: true, effective_date: { gte: mStart, lte: mEnd } },
+                    _sum: { amount: true }
+                }),
+                db_1.prisma.ledger_entries.aggregate({
+                    where: { buyer: { stand: { project_id: projectId } }, entry_type: 'REVERSAL', is_verified: true, effective_date: { gte: mStart, lte: mEnd } },
+                    _sum: { amount: true }
+                }),
+                db_1.prisma.ledger_entries.aggregate({
+                    where: { buyer: { stand: { project_id: projectId } }, entry_type: { in: ['FEE', 'PENALTY'] }, effective_date: { gte: mStart, lte: mEnd } },
+                    _sum: { amount: true }
+                }),
+            ]);
+            const netPeriodPayments = (Number(payments._sum.amount || 0) - Number(reversals._sum.amount || 0)).toFixed(2);
+            rows.push(['Buyer Collections', '0.00', netPeriodPayments, netPeriodPayments]);
             rows.push(['New Charges', '0.00', charges._sum.amount?.toString() || '0.00', charges._sum.amount?.toString() || '0.00']);
         }
         else if (type === 'collections-breakdown') {
@@ -265,7 +314,7 @@ class ReportService {
         }
         if (format === 'csv') {
             res.setHeader('Content-Type', 'text/csv');
-            res.setHeader('Content-Disposition', `attachment; filename="${type}.csv"`);
+            res.setHeader('Content-Disposition', `attachment; filename="${safeFilePrefix}.csv"`);
             const output = (0, sync_1.stringify)([[notice || ''], headers, ...rows]);
             res.send(output);
         }
@@ -276,32 +325,42 @@ class ReportService {
             xlsx.utils.book_append_sheet(wb, ws, 'Report');
             const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
             res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-            res.setHeader('Content-Disposition', `attachment; filename="${type}.xlsx"`);
+            res.setHeader('Content-Disposition', `attachment; filename="${safeFilePrefix}.xlsx"`);
             res.send(buffer);
         }
         else if (format === 'pdf') {
             res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', `attachment; filename="${type}.pdf"`);
-            const doc = new pdfkit_1.default();
+            res.setHeader('Content-Disposition', `attachment; filename="${safeFilePrefix}.pdf"`);
+            const doc = new pdfkit_1.default({ margin: 40 });
             doc.pipe(res);
-            doc.fontSize(20).text(title, { underline: true });
+            doc.fontSize(18).text(title, { underline: true });
             if (notice) {
-                doc.fontSize(12).fillColor('red').text(notice).fillColor('black');
+                doc.fontSize(11).fillColor('red').text(notice).fillColor('black');
             }
             doc.moveDown();
-            // Simple table rendering
-            const startY = doc.y;
-            let currentY = startY;
-            // Headers
-            headers.forEach((h, i) => {
-                doc.text(h, 50 + (i * 120), currentY);
-            });
-            currentY += 20;
-            rows.forEach(r => {
-                r.forEach((cell, i) => {
-                    doc.text(String(cell), 50 + (i * 120), currentY);
+            const colCount = Math.max(headers.length, 1);
+            const usableWidth = doc.page.width - 80;
+            const colWidth = Math.floor(usableWidth / colCount);
+            let currentY = doc.y;
+            const renderHeaderRow = () => {
+                doc.fontSize(9).font('Helvetica-Bold');
+                headers.forEach((h, i) => {
+                    doc.text(h, 40 + (i * colWidth), currentY, { width: colWidth - 6, ellipsis: true, lineBreak: false });
                 });
-                currentY += 20;
+                currentY += 18;
+                doc.font('Helvetica');
+            };
+            renderHeaderRow();
+            rows.forEach((r) => {
+                if (currentY > doc.page.height - 60) {
+                    doc.addPage();
+                    currentY = 45;
+                    renderHeaderRow();
+                }
+                r.forEach((cell, i) => {
+                    doc.text(String(cell ?? ''), 40 + (i * colWidth), currentY, { width: colWidth - 6, ellipsis: true, lineBreak: false });
+                });
+                currentY += 18;
             });
             doc.end();
         }
@@ -313,7 +372,7 @@ class ReportService {
                 headers,
                 rows: rows || [],
                 rowMeta: (rows || []).map(r => {
-                    const isEntityReport = ['aged-debt', 'defaulters'].includes(type);
+                    const isEntityReport = ['aged-debt', 'defaulters', 'collection_summary', 'collection-summary'].includes(type);
                     return {
                         id: isEntityReport ? r[0] : null,
                         type: isEntityReport ? 'buyer' : 'summary'
@@ -324,12 +383,16 @@ class ReportService {
     }
     static async generateCustomReport(projectId, config, format, res) {
         const notice = await this.getNotice(projectId);
-        const startDate = config.startDate ? new Date(config.startDate) : new Date(0);
-        const endDate = config.endDate ? new Date(config.endDate) : new Date();
+        const startDate = this.parseOptionalDate(config.startDate, new Date(0));
+        const endDate = this.parseOptionalDate(config.endDate, new Date());
+        if (config.endDate && /^\d{4}-\d{2}-\d{2}$/.test(String(config.endDate))) {
+            endDate.setUTCHours(23, 59, 59, 999);
+        }
         // Determine entry types to include
         const types = [];
-        if (config.includePayments === 'true' || config.includePayments === true)
-            types.push('PAYMENT');
+        if (config.includePayments === 'true' || config.includePayments === true) {
+            types.push('PAYMENT', 'REVERSAL');
+        }
         if (config.includeCharges === 'true' || config.includeCharges === true) {
             types.push('FEE');
             types.push('PENALTY');

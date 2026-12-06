@@ -7,17 +7,16 @@ exports.prisma = void 0;
 const client_1 = require("@prisma/client");
 const adapter_pg_1 = require("@prisma/adapter-pg");
 const pg_1 = __importDefault(require("pg"));
-const dotenv_1 = __importDefault(require("dotenv"));
-dotenv_1.default.config();
+require("./load-env");
 const pool = new pg_1.default.Pool({
     user: process.env.DB_USER,
     host: process.env.DB_HOST,
     database: process.env.DB_NAME,
     password: process.env.DB_PASS,
     port: Number(process.env.DB_PORT),
-    ssl: {
-        rejectUnauthorized: false
-    }
+    ssl: process.env.DB_SSL === 'disable'
+        ? false
+        : { rejectUnauthorized: false }
 });
 const adapter = new adapter_pg_1.PrismaPg(pool);
 exports.prisma = new client_1.PrismaClient({ adapter });

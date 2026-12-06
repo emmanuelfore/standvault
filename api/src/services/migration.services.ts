@@ -2,7 +2,7 @@ import { prisma } from '../db';
 import * as xlsx from 'xlsx';
 import { parse } from 'csv-parse/sync';
 import { PaymentStatus, StandStatus, UserRole, Prisma } from '@prisma/client';
-import { supabaseAdmin } from '../lib/supabase';
+import { findSupabaseAuthUserByEmail, supabaseAdmin } from '../lib/supabase';
 import { ScheduleService } from './schedule.services';
 import { ValidationUtils } from '../utils/validation.utils';
 
@@ -194,6 +194,35 @@ export class MigrationService {
     const standRows = payload.stands || this.parseCsv(payload.stands_csv);
     const purchaserRows = payload.purchasers || this.parseCsv(payload.purchasers_csv);
     const ledgerRows = payload.ledger || this.parseCsv(payload.ledger_csv);
+
+    const incomingEmails = Array.from(
+      new Set(
+        purchaserRows
+          .map((row) => this.asString(row.email).toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    const existingUsersGlobal = incomingEmails.length
+      ? await prisma.users.findMany({
+          where: { email: { in: incomingEmails } },
+          select: { id: true, email: true, role: true }
+        })
+      : [];
+    const globalUserByEmail = new Map(
+      existingUsersGlobal.map((u) => [u.email.toLowerCase(), u])
+    );
+    const existingBuyersGlobal = existingUsersGlobal.length
+      ? await prisma.buyers.findMany({
+          where: { user_id: { in: existingUsersGlobal.map((u) => u.id) } },
+          include: { stand: { select: { project_id: true } } }
+        })
+      : [];
+    const globalBuyersByUserId = new Map<string, Array<{ stand?: { project_id: string } | null }>>();
+    for (const b of existingBuyersGlobal) {
+      const list = globalBuyersByUserId.get(b.user_id) || [];
+      list.push(b);
+      globalBuyersByUserId.set(b.user_id, list);
+    }
     const standNumbers = new Set<string>();
     standRows.forEach((row, index) => {
       const parsed: StandRow = {
@@ -305,34 +334,66 @@ export class MigrationService {
         issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'email', message: `Purchaser email already belongs to stand ${existingBuyerWithEmail.stand.stand_number}.` });
       }
 
+      const globalUser = globalUserByEmail.get(parsed.email);
+      if (globalUser) {
+        if (globalUser.role !== UserRole.BUYER) {
+          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'email', message: `Email ${parsed.email} belongs to a non-buyer account (${globalUser.role}).` });
+        } else {
+          const userBuyers = globalBuyersByUserId.get(globalUser.id) || [];
+          const otherProjectBuyer = userBuyers.find((b) => b.stand?.project_id !== payload.project_id);
+          if (otherProjectBuyer) {
+            issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'email', message: `Purchaser email ${parsed.email} is already registered on another project.` });
+          }
+        }
+      }
+
       const existingBuyerForStand = existingBuyers.find((buyer) => buyer.stand.stand_number === parsed.stand_number);
 
       if (existingBuyerForStand && existingBuyerForStand.user.email.toLowerCase() !== parsed.email) {
         issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'stand_number', message: `Stand ${parsed.stand_number} is already allocated to ${existingBuyerForStand.first_name} ${existingBuyerForStand.last_name}.` });
       }
 
-      if (parsed.payment_plan_months || parsed.monthly_instalment || parsed.deposit_amount) {
-        if (!parsed.payment_plan_months || Number.isNaN(parsed.payment_plan_months)) {
-          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'payment_plan_months', message: 'Payment plan months must be a number if any plan data is provided.' });
+      const hasPlanData =
+        (row.payment_plan_months !== undefined && row.payment_plan_months !== '') ||
+        (row.monthly_instalment !== undefined && row.monthly_instalment !== '') ||
+        (row.deposit_amount !== undefined && row.deposit_amount !== '');
+
+      if (hasPlanData) {
+        if (
+          parsed.payment_plan_months === undefined ||
+          Number.isNaN(parsed.payment_plan_months) ||
+          !Number.isInteger(parsed.payment_plan_months) ||
+          parsed.payment_plan_months <= 0
+        ) {
+          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'payment_plan_months', message: 'Payment plan months must be a positive whole number if plan data is provided.' });
         }
-        if (!parsed.monthly_instalment || Number.isNaN(parsed.monthly_instalment)) {
-          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'monthly_instalment', message: 'Monthly instalment must be a number.' });
+        if (
+          parsed.monthly_instalment === undefined ||
+          Number.isNaN(parsed.monthly_instalment) ||
+          parsed.monthly_instalment <= 0
+        ) {
+          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'monthly_instalment', message: 'Monthly instalment must be a positive number.' });
         }
-        if (!parsed.deposit_amount || Number.isNaN(parsed.deposit_amount)) {
-          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'deposit_amount', message: 'Deposit amount must be a number.' });
+        if (
+          parsed.deposit_amount === undefined ||
+          Number.isNaN(parsed.deposit_amount) ||
+          parsed.deposit_amount < 0
+        ) {
+          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'deposit_amount', message: 'Deposit amount must be zero or greater.' });
         }
         if (!parsed.allocation_date) {
-            issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'allocation_date', message: 'Allocation date is required to generate a backdated schedule.' });
+          issues.push({ level: 'error', section: 'purchasers', row: parsed.row, field: 'allocation_date', message: 'Allocation date is required to generate a backdated schedule.' });
         }
       }
 
       normalized.purchasers.push(parsed);
     });
 
-    const knownPurchaserEmails = new Set([
-      ...existingBuyers.map((buyer) => buyer.user.email.toLowerCase()),
-      ...normalized.purchasers.map((buyer) => buyer.email.toLowerCase())
-    ]);
+    const emailToStand = new Map<string, string>();
+    existingBuyers.forEach((buyer) => emailToStand.set(buyer.user.email.toLowerCase(), buyer.stand.stand_number));
+    normalized.purchasers.forEach((buyer) => emailToStand.set(buyer.email.toLowerCase(), buyer.stand_number));
+
+    const knownPurchaserEmails = new Set(emailToStand.keys());
 
     const ledgerFingerprints = new Set<string>();
     ledgerRows.forEach((row, index) => {
@@ -360,6 +421,11 @@ export class MigrationService {
       }
       if (!knownPurchaserEmails.has(parsed.purchaser_email)) {
         issues.push({ level: 'error', section: 'ledger', row: parsed.row, field: 'purchaser_email', message: 'Referenced purchaser email was not found in the selected project or import file.' });
+      } else {
+        const expectedStand = emailToStand.get(parsed.purchaser_email);
+        if (expectedStand && parsed.stand_number && expectedStand !== parsed.stand_number) {
+          issues.push({ level: 'error', section: 'ledger', row: parsed.row, field: 'stand_number', message: `Stand "${parsed.stand_number}" does not match purchaser ${parsed.purchaser_email}'s assigned stand "${expectedStand}".` });
+        }
       }
       if (!['PAYMENT', 'FEE', 'REVERSAL', 'PENALTY'].includes(parsed.entry_type)) {
         issues.push({ level: 'error', section: 'ledger', row: parsed.row, field: 'entry_type', message: 'Entry type must be PAYMENT, FEE, REVERSAL, or PENALTY.' });
@@ -410,16 +476,7 @@ export class MigrationService {
   }
 
   private static async ensureSupabaseUser(email: string, redirectTo: string) {
-    const { data: existingUsers, error: listError } = await supabaseAdmin.auth.admin.listUsers({
-      page: 1,
-      perPage: 1000
-    });
-
-    if (listError) {
-      throw { status: 500, message: `Unable to query Supabase Auth users: ${listError.message}` };
-    }
-
-    const existingUser = existingUsers.users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
+    const existingUser = await findSupabaseAuthUserByEmail(email);
     if (existingUser) {
       return { supabase_user_id: existingUser.id, invite_sent: false };
     }
@@ -478,236 +535,246 @@ export class MigrationService {
     });
 
     try {
-      const currentConfig = await prisma.project_configs.findFirst({
-        where: { project_id: payload.project_id },
-        orderBy: { version: 'desc' }
-      });
-
-      if (!currentConfig) {
-        throw { status: 400, message: 'Project has no active configuration.' };
-      }
-
-      let standsCreated = 0;
-      let standsUpdated = 0;
-      let purchasersCreated = 0;
-      let purchasersUpdated = 0;
-      let ledgerImported = 0;
-
-      const standMap = new Map<string, any>();
-      const existingStands = await prisma.stands.findMany({
-        where: { project_id: payload.project_id }
-      });
-
-      existingStands.forEach((stand) => {
-        standMap.set(stand.stand_number, stand);
-      });
-
-      for (const standRow of validation.normalized.stands) {
-        const existing = standMap.get(standRow.stand_number);
-        if (existing) {
-          const updated = await prisma.stands.update({
-            where: { id: existing.id },
-            data: {
-              size_sqm: standRow.size_sqm,
-              price_per_sqm: standRow.price_per_sqm,
-              status: standRow.status
-            }
-          });
-          standMap.set(updated.stand_number, updated);
-          standsUpdated += 1;
-        } else {
-          const created = await prisma.stands.create({
-            data: {
-              project_id: payload.project_id,
-              stand_number: standRow.stand_number,
-              size_sqm: standRow.size_sqm,
-              price_per_sqm: standRow.price_per_sqm,
-              status: standRow.status
-            }
-          });
-          standMap.set(created.stand_number, created);
-          standsCreated += 1;
-        }
-      }
-
-      const projectBuyers = await prisma.buyers.findMany({
-        where: { stand: { project_id: payload.project_id } },
-        include: { user: true, stand: true }
-      });
-
-      const buyerByEmail = new Map<string, any>();
-      const buyerByStandId = new Map<string, any>();
-      projectBuyers.forEach((buyer) => {
-        buyerByEmail.set(buyer.user.email.toLowerCase(), buyer);
-        buyerByStandId.set(buyer.stand_id, buyer);
-      });
-
-      for (const purchaserRow of validation.normalized.purchasers) {
-        const stand = standMap.get(purchaserRow.stand_number);
-        if (!stand) continue;
-
-        const existingUser = await prisma.users.findUnique({
-          where: { email: purchaserRow.email }
+      const txResult = await prisma.$transaction(async (tx) => {
+        const currentConfig = await tx.project_configs.findFirst({
+          where: { project_id: payload.project_id },
+          orderBy: { version: 'desc' }
         });
 
-        if (existingUser && existingUser.role !== UserRole.BUYER) {
-          throw { status: 400, message: `User ${purchaserRow.email} already exists with a non-purchaser role.` };
+        if (!currentConfig) {
+          throw { status: 400, message: 'Project has no active configuration.' };
         }
 
-        const standBuyer = buyerByStandId.get(stand.id);
-        const emailBuyer = buyerByEmail.get(purchaserRow.email);
+        let standsCreated = 0;
+        let standsUpdated = 0;
+        let purchasersCreated = 0;
+        let purchasersUpdated = 0;
+        let ledgerImported = 0;
 
-        if (standBuyer && standBuyer.user.email.toLowerCase() !== purchaserRow.email) {
-          throw { status: 400, message: `Stand ${purchaserRow.stand_number} is already allocated to another purchaser.` };
+        const standMap = new Map<string, any>();
+        const existingStands = await tx.stands.findMany({
+          where: { project_id: payload.project_id }
+        });
+
+        existingStands.forEach((stand) => {
+          standMap.set(stand.stand_number, stand);
+        });
+
+        for (const standRow of validation.normalized.stands) {
+          const existing = standMap.get(standRow.stand_number);
+          if (existing) {
+            const updated = await tx.stands.update({
+              where: { id: existing.id },
+              data: {
+                size_sqm: standRow.size_sqm,
+                price_per_sqm: standRow.price_per_sqm,
+                status: standRow.status
+              }
+            });
+            standMap.set(updated.stand_number, updated);
+            standsUpdated += 1;
+          } else {
+            const created = await tx.stands.create({
+              data: {
+                project_id: payload.project_id,
+                stand_number: standRow.stand_number,
+                size_sqm: standRow.size_sqm,
+                price_per_sqm: standRow.price_per_sqm,
+                status: standRow.status
+              }
+            });
+            standMap.set(created.stand_number, created);
+            standsCreated += 1;
+          }
         }
 
-        if (emailBuyer) {
-          const updated = await prisma.buyers.update({
-            where: { id: emailBuyer.id },
-            data: {
-              first_name: purchaserRow.first_name,
-              last_name: purchaserRow.last_name,
-              id_number: purchaserRow.id_number,
-              phone_number: purchaserRow.phone_number,
-              allocation_date: purchaserRow.allocation_date ? new Date(purchaserRow.allocation_date) : new Date(),
-              total_contract_price: purchaserRow.total_contract_price || null,
-              payment_plan_months: purchaserRow.payment_plan_months || null,
-              monthly_instalment: purchaserRow.monthly_instalment || null,
-              deposit_amount: purchaserRow.deposit_amount || null,
-              legacy_customer_code: purchaserRow.legacy_customer_code || null,
-              stand_id: stand.id,
-              payment_status: PaymentStatus.CURRENT,
-              arrears_status: false
-            },
-            include: { user: true, stand: true }
+        const projectBuyers = await tx.buyers.findMany({
+          where: { stand: { project_id: payload.project_id } },
+          include: { user: true, stand: true }
+        });
+
+        const buyerByEmail = new Map<string, any>();
+        const buyerByStandId = new Map<string, any>();
+        projectBuyers.forEach((buyer) => {
+          buyerByEmail.set(buyer.user.email.toLowerCase(), buyer);
+          buyerByStandId.set(buyer.stand_id, buyer);
+        });
+
+        for (const purchaserRow of validation.normalized.purchasers) {
+          const stand = standMap.get(purchaserRow.stand_number);
+          if (!stand) continue;
+
+          const existingUser = await tx.users.findUnique({
+            where: { email: purchaserRow.email }
           });
-          buyerByEmail.set(updated.user.email.toLowerCase(), updated);
-          buyerByStandId.set(updated.stand_id, updated);
-          purchasersUpdated += 1;
-        } else {
-          if (standBuyer) {
-            throw { status: 400, message: `Stand ${purchaserRow.stand_number} already has a purchaser and cannot be imported twice.` };
+
+          if (existingUser && existingUser.role !== UserRole.BUYER) {
+            throw { status: 400, message: `User ${purchaserRow.email} already exists with a non-purchaser role.` };
           }
 
-          const user = existingUser || await prisma.users.create({
-            data: {
-              email: purchaserRow.email,
-              role: UserRole.BUYER,
-              password_hash: null
+          const standBuyer = buyerByStandId.get(stand.id);
+          const emailBuyer = buyerByEmail.get(purchaserRow.email);
+
+          if (standBuyer && standBuyer.user.email.toLowerCase() !== purchaserRow.email) {
+            throw { status: 400, message: `Stand ${purchaserRow.stand_number} is already allocated to another purchaser.` };
+          }
+
+          const depositVal =
+            purchaserRow.deposit_amount !== undefined && !Number.isNaN(purchaserRow.deposit_amount)
+              ? purchaserRow.deposit_amount
+              : null;
+
+          if (emailBuyer) {
+            const updated = await tx.buyers.update({
+              where: { id: emailBuyer.id },
+              data: {
+                first_name: purchaserRow.first_name,
+                last_name: purchaserRow.last_name,
+                id_number: purchaserRow.id_number,
+                phone_number: purchaserRow.phone_number,
+                allocation_date: purchaserRow.allocation_date ? new Date(purchaserRow.allocation_date) : new Date(),
+                total_contract_price: purchaserRow.total_contract_price || null,
+                payment_plan_months: purchaserRow.payment_plan_months ? Math.trunc(purchaserRow.payment_plan_months) : null,
+                monthly_instalment: purchaserRow.monthly_instalment || null,
+                deposit_amount: depositVal,
+                legacy_customer_code: purchaserRow.legacy_customer_code || null,
+                stand_id: stand.id,
+                payment_status: PaymentStatus.CURRENT,
+                arrears_status: false
+              },
+              include: { user: true, stand: true }
+            });
+            buyerByEmail.set(updated.user.email.toLowerCase(), updated);
+            buyerByStandId.set(updated.stand_id, updated);
+            purchasersUpdated += 1;
+          } else {
+            if (standBuyer) {
+              throw { status: 400, message: `Stand ${purchaserRow.stand_number} already has a purchaser and cannot be imported twice.` };
             }
-          });
 
-          const created = await prisma.buyers.create({
-            data: {
-              user_id: user.id,
-              stand_id: stand.id,
-              project_config_id: currentConfig.id,
-              first_name: purchaserRow.first_name,
-              last_name: purchaserRow.last_name,
-              id_number: purchaserRow.id_number,
-              phone_number: purchaserRow.phone_number,
-              allocation_date: purchaserRow.allocation_date ? new Date(purchaserRow.allocation_date) : new Date(),
-              total_contract_price: purchaserRow.total_contract_price || null,
-              payment_plan_months: purchaserRow.payment_plan_months || null,
-              monthly_instalment: purchaserRow.monthly_instalment || null,
-              deposit_amount: purchaserRow.deposit_amount || null,
-              legacy_customer_code: purchaserRow.legacy_customer_code || null,
-              payment_status: PaymentStatus.CURRENT,
-              arrears_status: false
-            },
-            include: { user: true, stand: true }
-          });
+            const user = existingUser || await tx.users.create({
+              data: {
+                email: purchaserRow.email,
+                role: UserRole.BUYER,
+                password_hash: null
+              }
+            });
 
-          buyerByEmail.set(created.user.email.toLowerCase(), created);
-          buyerByStandId.set(created.stand_id, created);
-          purchasersCreated += 1;
-        }
+            const created = await tx.buyers.create({
+              data: {
+                user_id: user.id,
+                stand_id: stand.id,
+                project_config_id: currentConfig.id,
+                first_name: purchaserRow.first_name,
+                last_name: purchaserRow.last_name,
+                id_number: purchaserRow.id_number,
+                phone_number: purchaserRow.phone_number,
+                allocation_date: purchaserRow.allocation_date ? new Date(purchaserRow.allocation_date) : new Date(),
+                total_contract_price: purchaserRow.total_contract_price || null,
+                payment_plan_months: purchaserRow.payment_plan_months ? Math.trunc(purchaserRow.payment_plan_months) : null,
+                monthly_instalment: purchaserRow.monthly_instalment || null,
+                deposit_amount: depositVal,
+                legacy_customer_code: purchaserRow.legacy_customer_code || null,
+                payment_status: PaymentStatus.CURRENT,
+                arrears_status: false
+              },
+              include: { user: true, stand: true }
+            });
 
-        // Auto-generate schedule if plan data exists
-        if (purchaserRow.payment_plan_months && purchaserRow.monthly_instalment) {
+            buyerByEmail.set(created.user.email.toLowerCase(), created);
+            buyerByStandId.set(created.stand_id, created);
+            purchasersCreated += 1;
+          }
+
+          if (purchaserRow.payment_plan_months && purchaserRow.monthly_instalment) {
             const buyer = buyerByEmail.get(purchaserRow.email);
-            
-            // Check if schedule already exists
-            const existingSchedule = await prisma.instalment_schedules.findFirst({
-               where: { buyer_id: buyer.id }
+            const existingSchedule = await tx.instalment_schedules.findFirst({
+              where: { buyer_id: buyer.id }
             });
 
             if (!existingSchedule) {
-                // Check if ledger already has a deposit to avoid double-entry
-                const existingDeposit = validation.normalized.ledger.find(l => 
-                    l.purchaser_email === purchaserRow.email && 
-                    l.description.toLowerCase().includes('deposit')
-                );
-
-                await ScheduleService.generateSchedule(
-                    buyer.id,
-                    currentConfig.id,
-                    stand.id,
-                    {
-                        startDate: buyer.allocation_date,
-                        depositDate: buyer.allocation_date,
-                        customInstalments: purchaserRow.payment_plan_months,
-                        customDepositAmount: purchaserRow.deposit_amount ? new Prisma.Decimal(purchaserRow.deposit_amount) : undefined,
-                        skipDepositEntry: true
-                    }
-                );
+              await ScheduleService.generateSchedule(
+                buyer.id,
+                currentConfig.id,
+                stand.id,
+                {
+                  startDate: buyer.allocation_date,
+                  depositDate: buyer.allocation_date,
+                  customInstalments: Math.trunc(purchaserRow.payment_plan_months),
+                  customDepositAmount: depositVal !== null ? new Prisma.Decimal(depositVal) : undefined,
+                  skipDepositEntry: true
+                },
+                tx
+              );
             }
-        }
-
-        if (stand.status !== StandStatus.ALLOCATED) {
-          const updatedStand = await prisma.stands.update({
-            where: { id: stand.id },
-            data: { status: StandStatus.ALLOCATED }
-          });
-          standMap.set(updatedStand.stand_number, updatedStand);
-        }
-      }
-
-      const importedBuyerIds = Array.from(buyerByEmail.values()).map((buyer) => buyer.id);
-      const existingLedger = importedBuyerIds.length
-        ? await prisma.ledger_entries.findMany({
-            where: { buyer_id: { in: importedBuyerIds } }
-          })
-        : [];
-      const ledgerFingerprint = new Set(
-        existingLedger.map((entry) =>
-          `${entry.buyer_id}|${entry.entry_type}|${Number(entry.amount).toFixed(2)}|${new Date(entry.effective_date).toISOString().slice(0, 10)}|${entry.description}`
-        )
-      );
-
-      for (const ledgerRow of validation.normalized.ledger) {
-        const buyer = buyerByEmail.get(ledgerRow.purchaser_email);
-        if (!buyer) continue;
-
-        const fingerprint = `${buyer.id}|${ledgerRow.entry_type}|${ledgerRow.amount.toFixed(2)}|${new Date(ledgerRow.effective_date).toISOString().slice(0, 10)}|${ledgerRow.description}`;
-        if (ledgerFingerprint.has(fingerprint)) {
-          continue;
-        }
-
-        await prisma.ledger_entries.create({
-          data: {
-            buyer_id: buyer.id,
-            amount: ledgerRow.amount,
-            entry_type: ledgerRow.entry_type,
-            description: ledgerRow.description,
-            effective_date: new Date(ledgerRow.effective_date),
-            is_verified: ledgerRow.is_verified,
-            reference: ledgerRow.reference_number,
-            is_migrated: true,
-            created_by: userId
           }
-        });
 
-        ledgerFingerprint.add(fingerprint);
-        ledgerImported += 1;
-      }
+          if (stand.status !== StandStatus.ALLOCATED) {
+            const updatedStand = await tx.stands.update({
+              where: { id: stand.id },
+              data: { status: StandStatus.ALLOCATED }
+            });
+            standMap.set(updatedStand.stand_number, updatedStand);
+          }
+        }
 
-      for (const buyer of buyerByEmail.values()) {
-        await ScheduleService.recalculateAllocations(buyer.id);
-      }
+        const importedBuyerIds = Array.from(buyerByEmail.values()).map((buyer) => buyer.id);
+        const existingLedger = importedBuyerIds.length
+          ? await tx.ledger_entries.findMany({
+              where: { buyer_id: { in: importedBuyerIds } }
+            })
+          : [];
+        const ledgerFingerprint = new Set(
+          existingLedger.map((entry) =>
+            `${entry.buyer_id}|${entry.entry_type}|${Number(entry.amount).toFixed(2)}|${new Date(entry.effective_date).toISOString().slice(0, 10)}|${entry.description}`
+          )
+        );
+
+        for (const ledgerRow of validation.normalized.ledger) {
+          const buyer = buyerByEmail.get(ledgerRow.purchaser_email);
+          if (!buyer) continue;
+
+          const fingerprint = `${buyer.id}|${ledgerRow.entry_type}|${ledgerRow.amount.toFixed(2)}|${new Date(ledgerRow.effective_date).toISOString().slice(0, 10)}|${ledgerRow.description}`;
+          if (ledgerFingerprint.has(fingerprint)) {
+            continue;
+          }
+
+          await tx.ledger_entries.create({
+            data: {
+              buyer_id: buyer.id,
+              amount: ledgerRow.amount,
+              entry_type: ledgerRow.entry_type,
+              description: ledgerRow.description,
+              effective_date: new Date(ledgerRow.effective_date),
+              is_verified: ledgerRow.is_verified,
+              reference: ledgerRow.reference_number,
+              is_migrated: true,
+              created_by: userId
+            }
+          });
+
+          ledgerFingerprint.add(fingerprint);
+          ledgerImported += 1;
+        }
+
+        for (const buyer of buyerByEmail.values()) {
+          await ScheduleService.recalculateAllocations(buyer.id, tx);
+        }
+
+        return {
+          standsCreated,
+          standsUpdated,
+          purchasersCreated,
+          purchasersUpdated,
+          ledgerImported,
+          buyerByEmail
+        };
+      }, { timeout: 60000, maxWait: 10000 });
+
+      const { standsCreated, standsUpdated, purchasersCreated, purchasersUpdated, ledgerImported, buyerByEmail } = txResult;
 
       const invitationLinks: Array<{ buyer_id: string; email: string; supabase_user_id: string | null; invite_sent: boolean; error?: string }> = [];
-      const baseUrl = options?.inviteBaseUrl || 'http://localhost:5174/set-password';
+      const baseUrl = options?.inviteBaseUrl || 'http://localhost:5184/portal/set-password';
       const inviteEmails = validation.normalized.purchasers.map((row) => row.email);
       const uniqueInviteEmails = Array.from(new Set(inviteEmails));
 

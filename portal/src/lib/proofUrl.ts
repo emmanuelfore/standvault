@@ -27,10 +27,12 @@ export const resolveProofUrl = (value?: string) => {
   if (!url) return '';
   try {
     const parsed = new URL(url);
-    if (!parsed.pathname.startsWith('/uploads/')) return url;
-    const base = new URL(import.meta.env.VITE_API_URL || 'http://localhost:3000');
-    if (parsed.origin === base.origin) return url;
-    return `${base.origin}${parsed.pathname}${parsed.search}`;
+    const uploadPath = parsed.pathname.replace(/^\/api(?=\/uploads\/)/, '');
+    if (!uploadPath.startsWith('/uploads/')) return url;
+    const base = new URL(import.meta.env.VITE_API_URL || 'http://localhost:3000', window.location.origin);
+    base.pathname = base.pathname.replace(/\/$/, '') + uploadPath;
+    base.search = parsed.search;
+    return base.toString();
   } catch {
     return url;
   }

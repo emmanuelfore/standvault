@@ -39,13 +39,11 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setProjects(response.data);
       
       const savedProjectId = localStorage.getItem('selectedProjectId');
-      if (savedProjectId) {
-        const found = response.data.find((p: Project) => p.id === savedProjectId);
-        if (found) setSelectedProject(found);
-      } else if (response.data.length === 1) {
-        setSelectedProject(response.data[0]);
-        localStorage.setItem('selectedProjectId', response.data[0].id);
-      }
+      const next = response.data.find((project: Project) => project.id === savedProjectId)
+        ?? (response.data.length === 1 ? response.data[0] : null);
+      setSelectedProject(next);
+      if (next) localStorage.setItem('selectedProjectId', next.id);
+      else localStorage.removeItem('selectedProjectId');
     } catch (err) {
       console.error('Failed to fetch projects', err);
     } finally {

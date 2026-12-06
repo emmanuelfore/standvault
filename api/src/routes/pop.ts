@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '../middlewares/auth';
-import { requireRole } from '../middlewares/rbac';
+import { requireProofProjectAccess, requireRole } from '../middlewares/rbac';
 import { PopService } from '../services/pop.services';
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']));
+router.use('/:submission_id', requireProofProjectAccess);
 
-router.post('/:submission_id/approve', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+router.post('/:submission_id/approve', async (req: any, res, next) => {
   try {
     const updated = await PopService.approvePop(req.params.submission_id, req.user.userId);
     res.json(updated);
@@ -17,7 +18,7 @@ router.post('/:submission_id/approve', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADM
   }
 });
 
-router.get('/:submission_id/proof-status', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+router.get('/:submission_id/proof-status', async (req: any, res, next) => {
   try {
     const submission = await PopService.getSubmission(req.params.submission_id);
     await PopService.validateProofFile(submission.file_url);
@@ -27,7 +28,7 @@ router.get('/:submission_id/proof-status', requireRole(['SYSTEM_ADMIN', 'PROJECT
   }
 });
 
-router.post('/:submission_id/reject', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:submission_id/reject', async (req, res, next) => {
   try {
     const schema = z.object({ reason: z.string().min(1) });
     const parsed = schema.parse(req.body);

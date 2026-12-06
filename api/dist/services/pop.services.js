@@ -37,40 +37,34 @@ exports.PopService = void 0;
 const db_1 = require("../db");
 const client_1 = require("@prisma/client");
 const schedule_services_1 = require("./schedule.services");
+const reconciliation_services_1 = require("./reconciliation.services");
+const proof_files_1 = require("../lib/proof-files");
+const safe_selects_1 = require("../lib/safe-selects");
 class PopService {
-    static async validateProofFile(fileUrl) {
-        if (!/^https?:\/\//i.test(fileUrl)) {
-            throw { status: 400, message: 'Proof file is not available. Ask the purchaser to re-upload it.' };
-        }
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-        try {
-            const response = await fetch(fileUrl, { signal: controller.signal });
-            const contentType = response.headers.get('content-type') || '';
-            if (response.ok && (contentType.startsWith('image/') || contentType.includes('application/pdf'))) {
-                return;
-            }
-            const body = await response.text().catch(() => '');
-            if (body.includes('"uri":"file://') || body.includes('"uri": "file://')) {
-                throw {
-                    status: 400,
-                    message: 'This proof was not uploaded correctly. Ask the purchaser to re-upload it from the updated mobile app before approving.'
-                };
-            }
-            throw { status: 400, message: 'Proof file is not a valid image or PDF. Ask the purchaser to re-upload it.' };
-        }
-        catch (error) {
-            if (error?.status)
-                throw error;
-            throw { status: 400, message: 'Unable to verify the proof file. Ask the purchaser to re-upload it.' };
-        }
-        finally {
-            clearTimeout(timeout);
-        }
-    }
+    static validateProofFile = proof_files_1.validateStoredProof;
     static async submitPop(buyerId, data) {
         console.log(`[PopService] Submitting PoP for buyer: ${buyerId}`, data);
         const { amount, payment_date, file_url, payment_method, reference_number, notes, allocation_type, allocation_target_id } = data;
+        const normalizedAllocationType = allocation_type === 'FEE' ? 'FEE' : 'STAND';
+        let normalizedTargetId = null;
+        if (normalizedAllocationType === 'FEE') {
+            if (!allocation_target_id) {
+                throw { status: 400, message: 'Please select which fee this payment is for.' };
+            }
+            const fee = await db_1.prisma.ledger_entries.findFirst({
+                where: {
+                    id: allocation_target_id,
+                    buyer_id: buyerId,
+                    is_verified: true,
+                    entry_type: { in: ['FEE', 'PENALTY'] },
+                },
+                select: { id: true },
+            });
+            if (!fee) {
+                throw { status: 404, message: 'Selected fee was not found on your account.' };
+            }
+            normalizedTargetId = fee.id;
+        }
         try {
             const submission = await db_1.prisma.pop_submissions.create({
                 data: {
@@ -81,13 +75,13 @@ class PopService {
                     payment_method,
                     reference_number,
                     notes,
-                    allocation_type: allocation_type || 'STAND',
-                    allocation_target_id,
+                    allocation_type: normalizedAllocationType,
+                    allocation_target_id: normalizedTargetId,
                     status: client_1.PopStatus.PENDING
                 }
             });
             console.log(`[PopService] Submission created: ${submission.id}`);
-            return submission;
+            return (0, proof_files_1.signPopRecord)(submission);
         }
         catch (error) {
             console.error(`[PopService] Error creating submission:`, error);
@@ -101,10 +95,11 @@ class PopService {
         return submission;
     }
     static async listBuyerSubmissions(buyerId) {
-        return await db_1.prisma.pop_submissions.findMany({
+        const rows = await db_1.prisma.pop_submissions.findMany({
             where: { buyer_id: buyerId },
             orderBy: { created_at: 'desc' }
         });
+        return rows.map((row) => (0, proof_files_1.signPopRecord)(row));
     }
     static async listQueue(projectId) {
         const submissions = await db_1.prisma.pop_submissions.findMany({
@@ -116,7 +111,7 @@ class PopService {
                 buyer: {
                     include: {
                         stand: true,
-                        user: true,
+                        user: { select: safe_selects_1.safeUserSelect },
                         pop_submissions: {
                             where: { status: client_1.PopStatus.REJECTED },
                             select: { id: true }
@@ -125,24 +120,56 @@ class PopService {
                 }
             }
         });
-        return submissions.map(sub => ({
-            ...sub,
+        return submissions.map((sub) => ({
+            ...(0, proof_files_1.signPopRecord)(sub),
             rejection_count: sub.buyer.pop_submissions.length
         }));
     }
     static async approvePop(submissionId, userId) {
-        const submissionToValidate = await db_1.prisma.pop_submissions.findUnique({ where: { id: submissionId } });
+        const submissionToValidate = await db_1.prisma.pop_submissions.findUnique({
+            where: { id: submissionId },
+            include: { buyer: { include: { stand: { select: { project_id: true } } } } },
+        });
         if (!submissionToValidate)
             throw { status: 404, message: 'Submission not found' };
         if (submissionToValidate.status !== client_1.PopStatus.PENDING)
             throw { status: 400, message: 'Only PENDING submissions can be approved' };
         await this.validateProofFile(submissionToValidate.file_url);
-        return await db_1.prisma.$transaction(async (tx) => {
+        const projectId = submissionToValidate.buyer?.stand?.project_id;
+        if (projectId && typeof db_1.prisma.reconciliation_periods?.findFirst === 'function') {
+            const isClosed = await reconciliation_services_1.ReconciliationService.isBackdatedClosed(projectId, submissionToValidate.payment_date);
+            if (isClosed) {
+                throw {
+                    status: 409,
+                    message: 'Payment date falls within a closed reconciliation period and cannot be posted automatically.',
+                };
+            }
+        }
+        const result = await db_1.prisma.$transaction(async (tx) => {
             const submission = await tx.pop_submissions.findUnique({ where: { id: submissionId } });
             if (!submission)
                 throw { status: 404, message: 'Submission not found' };
-            if (submission.status !== client_1.PopStatus.PENDING)
-                throw { status: 400, message: 'Only PENDING submissions can be approved' };
+            const normalizedAllocationType = submission.allocation_type === 'FEE' ? 'FEE' : 'STAND';
+            let normalizedTargetId = null;
+            if (normalizedAllocationType === 'FEE' && submission.allocation_target_id) {
+                const fee = await tx.ledger_entries.findFirst({
+                    where: {
+                        id: submission.allocation_target_id,
+                        buyer_id: submission.buyer_id,
+                        entry_type: { in: ['FEE', 'PENALTY'] },
+                    },
+                    select: { id: true },
+                });
+                if (!fee)
+                    throw { status: 400, message: 'Target fee for this submission no longer exists.' };
+                normalizedTargetId = fee.id;
+            }
+            const claimed = await tx.pop_submissions.updateMany({
+                where: { id: submissionId, status: client_1.PopStatus.PENDING },
+                data: { status: client_1.PopStatus.APPROVED },
+            });
+            if (!claimed.count)
+                throw { status: 409, message: 'This submission was already reviewed.' };
             const description = submission.reference_number
                 ? `Proof of Payment Approved (Ref: ${submission.reference_number})`
                 : 'Proof of Payment Approved';
@@ -154,8 +181,8 @@ class PopService {
                     description,
                     effective_date: submission.payment_date,
                     created_by: userId,
-                    allocation_type: submission.allocation_type || 'STAND',
-                    allocation_target_id: submission.allocation_target_id,
+                    allocation_type: normalizedAllocationType,
+                    allocation_target_id: normalizedTargetId,
                     payment_method: submission.payment_method,
                     reference: submission.reference_number,
                     is_verified: true
@@ -176,32 +203,29 @@ class PopService {
                     type: 'POP_APPROVED'
                 }
             });
-            // Evaluate milestones upon approval (log, never crash approval)
-            Promise.resolve().then(() => __importStar(require('./milestone.services'))).then(m => m.MilestoneService.evaluatePaymentMilestones(pop.buyer_id))
-                .catch(err => console.error('Milestone evaluation failed:', err));
             await schedule_services_1.ScheduleService.recalculateAllocations(pop.buyer_id, tx);
             const buyer = await tx.buyers.findUnique({
                 where: { id: pop.buyer_id },
-                include: { stand: true, user: true }
+                include: { stand: true, user: { select: safe_selects_1.safeUserSelect } }
             });
-            return { approved: pop, ledgerEntry, notif, buyer };
+            return { approved: (0, proof_files_1.signPopRecord)(pop), ledgerEntry, notif, buyer };
         }, { maxWait: 10000, timeout: 30000 });
+        void Promise.resolve().then(() => __importStar(require('./milestone.services'))).then(({ MilestoneService }) => MilestoneService.evaluatePaymentMilestones(result.approved.buyer_id))
+            .catch((error) => console.error('Milestone evaluation failed:', error));
+        return result;
     }
     static async rejectPop(submissionId, reason) {
         return await db_1.prisma.$transaction(async (tx) => {
             const submission = await tx.pop_submissions.findUnique({ where: { id: submissionId } });
             if (!submission)
                 throw { status: 404, message: 'Submission not found' };
-            if (submission.status !== client_1.PopStatus.PENDING)
-                throw { status: 400, message: 'Only PENDING submissions can be rejected' };
-            const updated = await tx.pop_submissions.update({
-                where: { id: submissionId },
-                data: {
-                    status: client_1.PopStatus.REJECTED,
-                    rejection_reason: reason
-                }
+            const rejected = await tx.pop_submissions.updateMany({
+                where: { id: submissionId, status: client_1.PopStatus.PENDING },
+                data: { status: client_1.PopStatus.REJECTED, rejection_reason: reason },
             });
-            // Enqueue notification
+            if (!rejected.count)
+                throw { status: 409, message: 'This submission was already reviewed.' };
+            const updated = await tx.pop_submissions.findUniqueOrThrow({ where: { id: submissionId } });
             await tx.notifications.create({
                 data: {
                     buyer_id: submission.buyer_id,
@@ -210,7 +234,7 @@ class PopService {
                     type: 'POP_REJECTED'
                 }
             });
-            return updated;
+            return (0, proof_files_1.signPopRecord)(updated);
         });
     }
 }

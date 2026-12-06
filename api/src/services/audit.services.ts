@@ -1,4 +1,5 @@
 import { prisma } from '../db';
+import { Prisma } from '@prisma/client';
 
 export class AuditService {
   static async logChange(userId: string | null, action: string, entityType: string, entityId: string, details: any, ipAddress: string | null = null) {
@@ -21,20 +22,30 @@ export class AuditService {
     }
   }
 
-  static async getLogs(projectId: string, filters: any) {
-    // For MVP, if we want project-filtered audit logs, we'd need to join to entities
-    // But audit log is loosely coupled. A simpler way is filtering by details where relevant
-    // or by entity if entity is project. The schema just has entity_type and entity_id.
-    const where: any = {};
-    if (filters.action) where.action = filters.action;
-    if (filters.entity_type) where.entity_type = filters.entity_type;
-    if (filters.user_id) where.user_id = filters.user_id;
-
-    // Ideally if we want strictly project filtering, we'd add `project_id` to audit logs, but it's not in schema.
-    // So we just return global logs matching filters (since it's typically SYSTEM_ADMIN viewing)
+  static async getLogs(projectId: string, filters: {
+    action?: string; entity_type?: string; entity_id?: string; user_id?: string;
+    startDate?: Date; endDate?: Date; limit?: number;
+  }) {
+    const buyers = await prisma.buyers.findMany({
+      where: { id: filters.entity_id, stand: { project_id: projectId } },
+      select: { id: true },
+    });
+    const scope: Prisma.audit_logWhereInput[] = [
+      { entity_type: 'PROJECT', entity_id: projectId },
+      { entity_type: 'BUYER', entity_id: { in: buyers.map(({ id }) => id) } },
+    ];
     return await prisma.audit_log.findMany({
-      where,
-      orderBy: { created_at: 'desc' }
+      where: {
+        OR: scope,
+        action: filters.action,
+        entity_id: filters.entity_id,
+        entity_type: filters.entity_type,
+        user_id: filters.user_id,
+        created_at: { gte: filters.startDate, lte: filters.endDate },
+      },
+      orderBy: { created_at: 'desc' },
+      include: { user: { select: { email: true } } },
+      take: filters.limit,
     });
   }
 

@@ -34,7 +34,11 @@ const BuyerAccounts = () => {
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const fetchAccounts = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setAccounts([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -82,11 +86,11 @@ const BuyerAccounts = () => {
     setError('');
     setMessage('');
     try {
-      const response = await api.post(`/projects/${selectedProject.id}/buyer-accounts/${buyerId}/send-access`);
-      setMessage(response.data.mode === 'invite' ? 'Invitation email sent.' : 'Password reset email sent.');
+      await api.post(`/projects/${selectedProject.id}/buyer-accounts/${buyerId}/send-access`);
+      setMessage('Password reset email requested.');
       fetchAccounts();
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to send access email');
+      setError(err.response?.data?.error || err.response?.data?.message || 'Failed to send access email');
     } finally {
       setSendingBuyerId('');
     }
@@ -123,6 +127,20 @@ const BuyerAccounts = () => {
     if (status === 'INVITED') return 'bg-blue-500/10 text-blue-400 border-blue-500/20';
     return 'bg-orange-500/10 text-orange-300 border-orange-500/20';
   };
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Buyer Accounts</h1>
+          <p className="text-secondary-400 mt-1">See portal account status, resend access emails, and confirm purchasers have working user accounts.</p>
+        </div>
+        <div className="glass rounded-2xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -33,11 +33,19 @@ const MigrationImports = () => {
 
   const hasFiles = !!masterFile;
 
+  useEffect(() => {
+    setReport(null);
+    setHasValidated(false);
+    setCommitResult(null);
+    setError('');
+  }, [selectedProject?.id]);
+
   const handleFileChange = (file?: File) => {
     if (!file) return;
     setMasterFile(file);
     setReport(null);
     setCommitResult(null);
+    setError('');
     setHasValidated(false);
   };
 
@@ -63,7 +71,7 @@ const MigrationImports = () => {
   };
 
   const getInviteBaseUrl = () => {
-    return `${window.location.origin}${import.meta.env.BASE_URL}set-password`;
+    return `${window.location.origin}/portal/set-password`;
   };
 
   const scrollToResults = () => {
@@ -89,9 +97,10 @@ const MigrationImports = () => {
       setHasValidated(true);
       scrollToResults();
     } catch (err: any) {
+      const errReport = err.response?.data?.report || null;
       setError(err.response?.data?.error || 'Validation failed');
-      setReport(err.response?.data?.report || null);
-      setHasValidated(true);
+      setReport(errReport);
+      setHasValidated(Boolean(errReport));
       scrollToResults();
     } finally {
       setValidating(false);
@@ -132,7 +141,7 @@ const MigrationImports = () => {
   }, [report]);
 
   const validationErrorCount = report?.summary?.errors || 0;
-  const canCommit = hasValidated && validationErrorCount === 0 && !validating && !committing;
+  const canCommit = hasValidated && Boolean(report) && !error && validationErrorCount === 0 && !validating && !committing;
 
   return (
     <div className="flex flex-col gap-8">
@@ -259,9 +268,9 @@ const MigrationImports = () => {
               )}
             </div>
 
-            {hasValidated && (
-              <div className={`rounded-2xl px-4 py-3 text-sm border ${validationErrorCount === 0 ? 'border-green-500/20 bg-green-500/10 text-green-300' : 'border-orange-500/20 bg-orange-500/10 text-orange-200'}`}>
-                {validationErrorCount === 0
+            {hasValidated && Boolean(report) && (
+              <div className={`rounded-2xl px-4 py-3 text-sm border ${!error && validationErrorCount === 0 ? 'border-green-500/20 bg-green-500/10 text-green-300' : 'border-orange-500/20 bg-orange-500/10 text-orange-200'}`}>
+                {!error && validationErrorCount === 0
                   ? 'Dry run passed. Your data is clean and ready to import.'
                   : `Dry run found ${validationErrorCount} validation error${validationErrorCount === 1 ? '' : 's'}. Fix them before committing.`}
               </div>

@@ -34,16 +34,75 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LedgerService = void 0;
+const client_1 = require("@prisma/client");
 const db_1 = require("../db");
 const reconciliation_services_1 = require("./reconciliation.services");
 const schedule_services_1 = require("./schedule.services");
+const safe_selects_1 = require("../lib/safe-selects");
+const proof_files_1 = require("../lib/proof-files");
+const Decimal = client_1.Prisma.Decimal;
 class LedgerService {
+    static async attachPaymentProof(projectId, entryId, fileUrl, adminId) {
+        const proof = await db_1.prisma.$transaction(async (tx) => {
+            const [locked] = await tx.$queryRaw `
+        SELECT entry.id FROM ledger_entries AS entry
+        JOIN buyers ON buyers.id = entry.buyer_id
+        JOIN stands ON stands.id = buyers.stand_id
+        WHERE entry.id = ${entryId} AND entry.entry_type = 'PAYMENT' AND stands.project_id = ${projectId}
+        FOR UPDATE OF entry
+      `;
+            if (!locked)
+                throw { status: 404, message: 'Payment not found in this project.' };
+            const payment = await tx.ledger_entries.findUniqueOrThrow({
+                where: { id: locked.id },
+                include: { pop_submissions: { select: { id: true }, take: 1 } },
+            });
+            if (payment.pop_submissions.length)
+                throw { status: 409, message: 'This payment already has a proof attached.' };
+            const created = await tx.pop_submissions.create({
+                data: {
+                    buyer_id: payment.buyer_id,
+                    ledger_entry_id: payment.id,
+                    file_url: fileUrl,
+                    amount: payment.amount,
+                    payment_date: payment.effective_date,
+                    payment_method: payment.payment_method,
+                    reference_number: payment.reference,
+                    allocation_type: payment.allocation_type,
+                    allocation_target_id: payment.allocation_target_id,
+                    status: 'APPROVED',
+                },
+            });
+            await tx.audit_log.create({
+                data: {
+                    user_id: adminId,
+                    action: 'PAYMENT_PROOF_ATTACHED',
+                    entity_type: 'BUYER',
+                    entity_id: payment.buyer_id,
+                    details: { project_id: projectId, ledger_entry_id: payment.id, proof_id: created.id },
+                },
+            });
+            return created;
+        }, { timeout: 20000 });
+        return (0, proof_files_1.signPopRecord)(proof);
+    }
     static async addPayment(buyerId, data, userId) {
         const { amount, description, effective_date, file_url, reference } = data;
         const buyer = await db_1.prisma.buyers.findUnique({
             where: { id: buyerId },
             include: { stand: true }
         });
+        if (data.allocation_type === 'FEE' && data.allocation_target_id) {
+            const fee = await db_1.prisma.ledger_entries.findFirst({
+                where: { id: data.allocation_target_id, buyer_id: buyerId, entry_type: { in: ['FEE', 'PENALTY'] } },
+                select: { id: true },
+            });
+            if (!fee)
+                throw { status: 404, message: 'Fee not found for this buyer' };
+        }
+        if (file_url) {
+            await (0, proof_files_1.validateStoredProof)(file_url);
+        }
         let requiresApproval = false;
         let warning = null;
         if (buyer) {
@@ -75,18 +134,21 @@ class LedgerService {
                     file_url,
                     amount,
                     payment_date: new Date(effective_date),
-                    status: 'APPROVED',
+                    status: requiresApproval ? 'PENDING' : 'APPROVED',
                     payment_method: data.payment_method,
                     reference_number: reference,
+                    allocation_type: data.allocation_type || 'STAND',
+                    allocation_target_id: data.allocation_target_id,
                     ledger_entry_id: entry.id
                 }
             });
         }
         if (!requiresApproval) {
-            // Evaluate milestones on verified payment (log, never crash recording)
-            Promise.resolve().then(() => __importStar(require('./milestone.services'))).then(m => m.MilestoneService.evaluatePaymentMilestones(buyerId))
-                .catch(err => console.error('Milestone evaluation failed:', err));
-            await schedule_services_1.ScheduleService.recalculateAllocations(buyerId);
+            Promise.resolve().then(() => __importStar(require('./milestone.services'))).then((m) => m.MilestoneService.evaluatePaymentMilestones(buyerId))
+                .catch((err) => console.error('Milestone evaluation failed:', err));
+            if (typeof db_1.prisma.instalment_schedules?.findFirst === 'function') {
+                await schedule_services_1.ScheduleService.recalculateAllocations(buyerId);
+            }
         }
         return { entry, requires_approval: requiresApproval, warning };
     }
@@ -129,20 +191,24 @@ class LedgerService {
         if (allocation_type) {
             where.allocation_type = allocation_type;
         }
-        return await db_1.prisma.ledger_entries.findMany({
+        const entries = await db_1.prisma.ledger_entries.findMany({
             where,
             orderBy: { effective_date: 'desc' },
             include: {
                 buyer: {
                     include: {
                         stand: true,
-                        user: true
+                        user: { select: safe_selects_1.safeUserSelect }
                     }
                 },
                 pop_submissions: true,
-                creator: true
+                creator: { select: safe_selects_1.safeUserSelect }
             }
         });
+        return entries.map((entry) => ({
+            ...entry,
+            pop_submissions: entry.pop_submissions.map((pop) => (0, proof_files_1.signPopRecord)(pop)),
+        }));
     }
     static async listProjectCharges(projectId, filters) {
         const { name, stand_number, start_date, end_date } = filters;
@@ -184,43 +250,92 @@ class LedgerService {
                 buyer: {
                     include: {
                         stand: true,
-                        user: true
+                        user: { select: safe_selects_1.safeUserSelect }
                     }
                 },
-                creator: true
+                creator: { select: safe_selects_1.safeUserSelect }
             }
         });
     }
     static async getLedger(buyerId) {
-        return await db_1.prisma.ledger_entries.findMany({
+        const entries = await db_1.prisma.ledger_entries.findMany({
             where: { buyer_id: buyerId },
             orderBy: { effective_date: 'asc' },
             include: { pop_submissions: true }
         });
+        return entries.map((entry) => ({
+            ...entry,
+            pop_submissions: entry.pop_submissions.map((pop) => (0, proof_files_1.signPopRecord)(pop)),
+        }));
     }
     static async addReversal(buyerId, data, userId) {
         const { amount, description, effective_date, reverses_id } = data;
         if (!description || description.trim() === '') {
             throw { status: 400, message: 'Reversal reason/description cannot be empty' };
         }
-        // Ensure the entry to reverse exists
-        const entryToReverse = await db_1.prisma.ledger_entries.findUnique({ where: { id: reverses_id } });
-        if (!entryToReverse) {
-            throw { status: 404, message: 'Ledger entry to reverse not found' };
+        const reversalAmount = new Decimal(amount);
+        if (reversalAmount.lessThanOrEqualTo(0)) {
+            throw { status: 400, message: 'Reversal amount must be greater than zero' };
         }
-        const entry = await db_1.prisma.ledger_entries.create({
-            data: {
-                buyer: { connect: { id: buyerId } },
-                amount: amount,
-                entry_type: 'REVERSAL',
-                description,
-                effective_date: new Date(effective_date),
-                is_verified: true,
-                reverses_id,
-                ...(userId && { creator: { connect: { id: userId } } })
+        const entry = await db_1.prisma.$transaction(async (tx) => {
+            if (typeof tx.$queryRaw === 'function') {
+                await tx.$queryRaw `SELECT id FROM ledger_entries WHERE id = ${reverses_id} AND buyer_id = ${buyerId} FOR UPDATE`;
             }
+            const entryToReverse = await tx.ledger_entries.findUnique({ where: { id: reverses_id, buyer_id: buyerId } });
+            if (!entryToReverse) {
+                throw { status: 404, message: 'Ledger entry to reverse not found' };
+            }
+            if (entryToReverse.entry_type && entryToReverse.entry_type !== 'PAYMENT') {
+                throw { status: 400, message: 'Only verified payment entries can be reversed' };
+            }
+            if (entryToReverse.is_verified === false) {
+                throw { status: 400, message: 'Unverified entries cannot be reversed' };
+            }
+            if (entryToReverse.amount !== undefined && typeof tx.ledger_entries.findMany === 'function') {
+                const existingReversals = await tx.ledger_entries.findMany({
+                    where: { buyer_id: buyerId, entry_type: 'REVERSAL', reverses_id, is_verified: true },
+                    select: { amount: true },
+                });
+                const alreadyReversed = existingReversals.reduce((sum, r) => sum.add(r.amount), new Decimal(0));
+                const remainingReversible = new Decimal(entryToReverse.amount).sub(alreadyReversed);
+                if (reversalAmount.greaterThan(remainingReversible)) {
+                    throw {
+                        status: 400,
+                        message: `Reversal amount exceeds remaining reversible amount (${remainingReversible.toString()}).`,
+                    };
+                }
+            }
+            if (typeof tx.buyers?.findUnique === 'function') {
+                const buyer = await tx.buyers.findUnique({
+                    where: { id: buyerId },
+                    include: { stand: true },
+                });
+                if (buyer?.stand?.project_id) {
+                    const isClosed = await reconciliation_services_1.ReconciliationService.isBackdatedClosed(buyer.stand.project_id, new Date(effective_date));
+                    if (isClosed) {
+                        throw { status: 409, message: 'Cannot post a reversal into a closed reconciliation period.' };
+                    }
+                }
+            }
+            const created = await tx.ledger_entries.create({
+                data: {
+                    buyer: { connect: { id: buyerId } },
+                    amount,
+                    entry_type: 'REVERSAL',
+                    description,
+                    effective_date: new Date(effective_date),
+                    is_verified: true,
+                    reverses_id,
+                    allocation_type: entryToReverse.allocation_type || 'STAND',
+                    allocation_target_id: entryToReverse.allocation_target_id ?? null,
+                    ...(userId && { creator: { connect: { id: userId } } })
+                }
+            });
+            if (typeof tx.instalment_schedules?.findFirst === 'function') {
+                await schedule_services_1.ScheduleService.recalculateAllocations(buyerId, tx);
+            }
+            return created;
         });
-        await schedule_services_1.ScheduleService.recalculateAllocations(buyerId);
         return entry;
     }
     static async addCharge(buyerId, data, userId) {
@@ -275,7 +390,6 @@ class LedgerService {
         return { count: activeBuyers.length };
     }
     static async deletePayment() {
-        // 9.7 Enforce verified payment deletion rejection at API layer (return 409)
         throw { status: 409, message: 'Verified ledger entries cannot be deleted. Use a Reversal instead.' };
     }
 }

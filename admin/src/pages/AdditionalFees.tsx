@@ -17,6 +17,14 @@ import { useNavigate } from 'react-router-dom';
 import TablePagination from '../components/TablePagination';
 import { usePagination } from '../hooks/usePagination';
 
+const escapeHtml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const AdditionalFees = () => {
   const navigate = useNavigate();
   const [activeView, setActiveView] = useState<'apply' | 'history'>('history');
@@ -37,28 +45,14 @@ const AdditionalFees = () => {
   const { selectedProject } = useProject();
 
   const fetchFees = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setFees([]);
+      return;
+    }
     try {
-      const buyersRes = await api.get(`/projects/${selectedProject.id}/buyers`);
-      const projectBuyers = buyersRes.data || [];
-
-      const ledgerResponses = await Promise.all(
-        projectBuyers.map(async (buyer: any) => {
-          const ledgerRes = await api.get(`/buyers/${buyer.id}/ledger`);
-          return (ledgerRes.data || [])
-            .filter((entry: any) => entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY')
-            .map((entry: any) => ({
-              ...entry,
-              buyer
-            }));
-        })
-      );
-
-      const flattened = ledgerResponses
-        .flat()
-        .sort((a, b) => new Date(b.effective_date).getTime() - new Date(a.effective_date).getTime());
-
-      setFees(flattened);
+      const res = await api.get(`/projects/${selectedProject.id}/fees`);
+      const list = Array.isArray(res.data) ? res.data : [];
+      setFees(list);
     } catch (err) {
       console.error('Failed to fetch fees', err);
       setFees([]);
@@ -66,21 +60,23 @@ const AdditionalFees = () => {
   };
 
   useEffect(() => {
-    if (selectedProject) {
-      fetchFees();
+    if (!selectedProject) {
+      setFees([]);
+      setBuyers([]);
+      return;
     }
-    if (mode === 'individual' && selectedProject) {
-      const fetchBuyers = async () => {
-        try {
-          const res = await api.get(`/projects/${selectedProject.id}/buyers`);
-          setBuyers(res.data);
-        } catch (err) {
-          console.error('Failed to fetch buyers', err);
-        }
-      };
-      fetchBuyers();
-    }
-  }, [mode, selectedProject]);
+    fetchFees();
+    const fetchBuyers = async () => {
+      try {
+        const res = await api.get(`/projects/${selectedProject.id}/buyers`);
+        setBuyers(Array.isArray(res.data) ? res.data : []);
+      } catch (err) {
+        console.error('Failed to fetch buyers', err);
+        setBuyers([]);
+      }
+    };
+    fetchBuyers();
+  }, [selectedProject]);
 
   const filteredFees = useMemo(() => {
     return fees.filter((fee) => {
@@ -92,12 +88,8 @@ const AdditionalFees = () => {
 
       if (historyName && !purchaserName.includes(historyName.toLowerCase())) return false;
       if (historyStand && !standValue.includes(historyStand.toLowerCase())) return false;
-      if (historyStartDate && feeDate < new Date(historyStartDate)) return false;
-      if (historyEndDate) {
-        const inclusiveEnd = new Date(historyEndDate);
-        inclusiveEnd.setHours(23, 59, 59, 999);
-        if (feeDate > inclusiveEnd) return false;
-      }
+      if (historyStartDate && feeDate < new Date(`${historyStartDate}T00:00:00`)) return false;
+      if (historyEndDate && feeDate > new Date(`${historyEndDate}T23:59:59.999`)) return false;
       return true;
     });
   }, [fees, historyEndDate, historyName, historyStand, historyStartDate]);
@@ -132,11 +124,11 @@ const AdditionalFees = () => {
         <tr><th>Date</th><th>Purchaser</th><th>Stand Scope</th><th>Description</th><th>Amount</th></tr>
         ${filteredFees.map((fee) => `
           <tr>
-            <td>${new Date(fee.effective_date).toLocaleDateString()}</td>
-            <td>${fee.buyer.first_name} ${fee.buyer.last_name}</td>
-            <td>${getStandScope(fee)}</td>
-            <td>${fee.description}</td>
-            <td>${Number(fee.amount).toFixed(2)}</td>
+            <td>${escapeHtml(new Date(fee.effective_date).toLocaleDateString())}</td>
+            <td>${escapeHtml(`${fee.buyer.first_name ?? ''} ${fee.buyer.last_name ?? ''}`.trim())}</td>
+            <td>${escapeHtml(getStandScope(fee))}</td>
+            <td>${escapeHtml(fee.description)}</td>
+            <td>${escapeHtml(Number(fee.amount).toFixed(2))}</td>
           </tr>
         `).join('')}
       </table>
@@ -163,11 +155,11 @@ const AdditionalFees = () => {
             <tr><th>Date</th><th>Purchaser</th><th>Stand Scope</th><th>Description</th><th>Amount</th></tr>
             ${filteredFees.map((fee) => `
               <tr>
-                <td>${new Date(fee.effective_date).toLocaleDateString()}</td>
-                <td>${fee.buyer.first_name} ${fee.buyer.last_name}</td>
-                <td>${getStandScope(fee)}</td>
-                <td>${fee.description}</td>
-                <td>${Number(fee.amount).toFixed(2)}</td>
+                <td>${escapeHtml(new Date(fee.effective_date).toLocaleDateString())}</td>
+                <td>${escapeHtml(`${fee.buyer.first_name ?? ''} ${fee.buyer.last_name ?? ''}`.trim())}</td>
+                <td>${escapeHtml(getStandScope(fee))}</td>
+                <td>${escapeHtml(fee.description)}</td>
+                <td>${escapeHtml(Number(fee.amount).toFixed(2))}</td>
               </tr>
             `).join('')}
           </table>
@@ -181,21 +173,28 @@ const AdditionalFees = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProject) return;
-    
+    if (!selectedProject || loading) return;
+
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError('Fee amount must be greater than zero.');
+      return;
+    }
+
     setLoading(true);
     setError('');
+    setSuccess(false);
     try {
       if (mode === 'bulk') {
         await api.post(`/projects/${selectedProject.id}/bulk-fees`, {
-          amount: Number(amount),
+          amount: numericAmount,
           description,
           effective_date: new Date(date).toISOString()
         });
       } else {
         if (!selectedBuyer) throw new Error('Please select a buyer');
         await api.post(`/buyers/${selectedBuyer}/ledger/fees`, {
-          amount: Number(amount),
+          amount: numericAmount,
           description,
           effective_date: new Date(date).toISOString()
         });
@@ -247,7 +246,10 @@ const AdditionalFees = () => {
       <>
       <div className="flex items-center gap-2 p-1 bg-white/5 rounded-2xl w-fit border border-white/5">
         <button
-          onClick={() => setMode('bulk')}
+          onClick={() => {
+            setMode('bulk');
+            setError('');
+          }}
           className={cn(
             "flex items-center gap-2 px-8 py-3 rounded-xl text-sm font-bold transition-all",
             mode === 'bulk' 
@@ -259,7 +261,10 @@ const AdditionalFees = () => {
           Bulk Project Fees
         </button>
         <button
-          onClick={() => setMode('individual')}
+          onClick={() => {
+            setMode('individual');
+            setError('');
+          }}
           className={cn(
             "flex items-center gap-2 px-8 py-3 rounded-xl text-sm font-bold transition-all",
             mode === 'individual' 
@@ -280,7 +285,10 @@ const AdditionalFees = () => {
                 <label className="text-xs font-bold text-secondary-400 uppercase tracking-widest">Select Purchaser</label>
                 <select 
                   value={selectedBuyer}
-                  onChange={(e) => setSelectedBuyer(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedBuyer(e.target.value);
+                    setError('');
+                  }}
                   className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 px-4 focus:ring-2 focus:ring-primary-600/50 outline-none transition-all"
                 >
                   <option value="">Select a purchaser...</option>
@@ -297,9 +305,13 @@ const AdditionalFees = () => {
                 <DollarSign className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-500" size={18} />
                 <input 
                   type="number" 
+                  min="0.01"
                   step="0.01"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                    setError('');
+                  }}
                   placeholder="0.00"
                   className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-primary-600/50 outline-none transition-all"
                   required
@@ -314,7 +326,10 @@ const AdditionalFees = () => {
                 <input 
                   type="date" 
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                    setError('');
+                  }}
                   onClick={(e) => (e.currentTarget as HTMLInputElement).showPicker?.()}
                   className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-primary-600/50 outline-none transition-all"
                   required
@@ -329,7 +344,10 @@ const AdditionalFees = () => {
                 <textarea 
                   rows={3}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setError('');
+                  }}
                   placeholder="e.g. Penalty for late payment March 2026"
                   className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-primary-600/50 outline-none transition-all resize-none"
                   required
@@ -351,32 +369,34 @@ const AdditionalFees = () => {
               </div>
             </div>
 
-            {success ? (
-              <div className="flex items-center justify-center gap-2 text-green-400 font-bold py-3 animate-in">
-                <CheckCircle2 size={24} />
+            {success && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-green-500/20 bg-green-500/10 text-green-400 font-bold py-3 px-4 animate-in">
+                <CheckCircle2 size={20} />
                 Fee applied successfully!
               </div>
-            ) : error ? (
-              <div className="flex items-center justify-center gap-2 text-red-400 font-bold py-3 animate-in">
-                <AlertCircle size={24} />
+            )}
+
+            {error && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-red-500/20 bg-red-500/10 text-red-400 font-bold py-3 px-4 animate-in">
+                <AlertCircle size={20} />
                 {error}
               </div>
-            ) : (
-              <button 
-                type="submit"
-                disabled={loading}
-                className="w-full flex items-center justify-center gap-3 py-4 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/50 text-white rounded-2xl font-black text-lg transition-all shadow-xl shadow-primary-600/20 active:scale-[0.98]"
-              >
-                {loading ? (
-                  <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <Zap size={22} fill="currentColor" />
-                    Apply {mode === 'bulk' ? 'Bulk Project Fee' : 'Fee to Purchaser'}
-                  </>
-                )}
-              </button>
             )}
+
+            <button 
+              type="submit"
+              disabled={loading || !selectedProject}
+              className="w-full flex items-center justify-center gap-3 py-4 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/50 text-white rounded-2xl font-black text-lg transition-all shadow-xl shadow-primary-600/20 active:scale-[0.98]"
+            >
+              {loading ? (
+                <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+              ) : (
+                <>
+                  <Zap size={22} fill="currentColor" />
+                  Apply {mode === 'bulk' ? 'Bulk Project Fee' : 'Fee to Purchaser'}
+                </>
+              )}
+            </button>
           </div>
         </form>
       </div>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, LayoutGrid, List, Plus, Upload } from 'lucide-react';
-import { Edit, History, Lock, Unlock } from 'lucide-react';
+import { Download, LayoutGrid, List, Lock, Plus, Unlock, Upload } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useProject } from '../contexts/ProjectContext';
 import api from '../lib/api';
@@ -29,7 +28,11 @@ const StandManagement = () => {
   const { selectedProject } = useProject();
 
   const fetchStands = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setStands([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.get(`/projects/${selectedProject.id}/stands`);
@@ -97,6 +100,22 @@ const StandManagement = () => {
     }
   };
 
+  const handleReleaseStand = async (stand: Stand) => {
+    if (stand.status === 'ALLOCATED') return;
+    if (!window.confirm(`Release stand ${stand.stand_number} (${stand.status}) back to AVAILABLE?`)) {
+      return;
+    }
+    await updateStandStatus(stand.id, 'AVAILABLE');
+  };
+
+  const escapeHtml = (value: unknown) =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const exportStandExcel = () => {
     const tableHtml = `
       <table>
@@ -105,10 +124,10 @@ const StandManagement = () => {
           .map(
             (stand) => `
           <tr>
-            <td>${stand.stand_number}</td>
-            <td>${Math.round(stand.size_sqm)}</td>
-            <td>${Math.round(stand.size_sqm) * stand.price_per_sqm}</td>
-            <td>${stand.status}</td>
+            <td>${escapeHtml(stand.stand_number)}</td>
+            <td>${escapeHtml(Number(stand.size_sqm))}</td>
+            <td>${escapeHtml(Number(stand.size_sqm) * Number(stand.price_per_sqm))}</td>
+            <td>${escapeHtml(stand.status)}</td>
           </tr>
         `
           )
@@ -129,16 +148,6 @@ const StandManagement = () => {
     const printWindow = window.open('', '_blank', 'width=1000,height=700');
     if (!printWindow) return;
 
-    // Escape interpolated values: stand numbers are user-influenced and
-    // document.write would otherwise allow stored HTML/JS injection.
-    const escapeHtml = (value: unknown) =>
-      String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-
     printWindow.document.write(`
       <html>
         <head><title>Stand Management</title></head>
@@ -151,8 +160,8 @@ const StandManagement = () => {
                 (stand) => `
               <tr>
                 <td>${escapeHtml(stand.stand_number)}</td>
-                <td>${escapeHtml(Math.round(stand.size_sqm))} m²</td>
-                <td>${escapeHtml((Math.round(stand.size_sqm) * stand.price_per_sqm).toLocaleString())}</td>
+                <td>${escapeHtml(Number(stand.size_sqm))} m²</td>
+                <td>${escapeHtml((Number(stand.size_sqm) * Number(stand.price_per_sqm)).toLocaleString())}</td>
                 <td>${escapeHtml(stand.status)}</td>
               </tr>
             `
@@ -166,6 +175,20 @@ const StandManagement = () => {
     printWindow.focus();
     printWindow.print();
   };
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Stand Management</h1>
+          <p className="text-secondary-400 mt-1">Configure and monitor property stands across the project.</p>
+        </div>
+        <div className="glass rounded-3xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -313,8 +336,8 @@ const StandManagement = () => {
                 {paginatedStands.map((stand) => (
                   <tr key={stand.id} className="hover:bg-white/5 transition-colors">
                     <td className="px-8 py-4 font-black italic text-lg">{stand.stand_number}</td>
-                    <td className="px-8 py-4 text-sm text-secondary-400">{Math.round(stand.size_sqm)} m²</td>
-                    <td className="px-8 py-4 text-sm font-bold">${(Math.round(stand.size_sqm) * stand.price_per_sqm).toLocaleString()}</td>
+                    <td className="px-8 py-4 text-sm text-secondary-400">{Number(stand.size_sqm)} m²</td>
+                    <td className="px-8 py-4 text-sm font-bold">${(Number(stand.size_sqm) * Number(stand.price_per_sqm)).toLocaleString()}</td>
                     <td className="px-8 py-4">
                       <span
                         className={cn(
@@ -335,21 +358,17 @@ const StandManagement = () => {
                           >
                             <Lock size={16} />
                           </button>
-                        ) : (
+                        ) : stand.status === 'RESERVED' || stand.status === 'HELD' ? (
                           <button
-                            onClick={() => updateStandStatus(stand.id, 'AVAILABLE')}
+                            onClick={() => handleReleaseStand(stand)}
                             title="Release Stand"
                             className="p-2 text-secondary-500 hover:text-green-500 hover:bg-green-500/10 rounded-lg transition-all"
                           >
                             <Unlock size={16} />
                           </button>
+                        ) : (
+                          <span className="text-xs text-secondary-600">—</span>
                         )}
-                        <button className="p-2 text-secondary-500 hover:text-white hover:bg-white/5 rounded-lg transition-all" title="View History">
-                          <History size={16} />
-                        </button>
-                        <button className="p-2 text-secondary-500 hover:text-white hover:bg-white/5 rounded-lg transition-all" title="Edit Details">
-                          <Edit size={16} />
-                        </button>
                       </div>
                     </td>
                   </tr>

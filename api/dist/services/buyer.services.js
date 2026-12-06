@@ -8,81 +8,38 @@ const db_1 = require("../db");
 const client_1 = require("@prisma/client");
 const crypto_1 = __importDefault(require("crypto"));
 const supabase_1 = require("../lib/supabase");
+const safe_selects_1 = require("../lib/safe-selects");
 const schedule_services_1 = require("./schedule.services");
 const client_2 = require("@prisma/client");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const validation_utils_1 = require("../utils/validation.utils");
+const auth_services_1 = require("./auth.services");
 class BuyerService {
-    static async ensureBuyerPortalAccess(email, password = 'password123') {
-        const normalizedEmail = email.toLowerCase();
-        const { data, error } = await supabase_1.supabaseAdmin.auth.admin.listUsers({
-            page: 1,
-            perPage: 1000
-        });
-        if (error) {
-            throw { status: 500, message: `Unable to query Supabase Auth users: ${error.message}` };
-        }
-        const existingUser = data.users.find((user) => user.email?.toLowerCase() === normalizedEmail);
-        if (existingUser) {
-            const { error: updateError } = await supabase_1.supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
-                password,
-                email_confirm: true
-            });
-            if (updateError) {
-                throw { status: 500, message: `Unable to update user account: ${updateError.message}` };
-            }
-            return {
-                email: normalizedEmail,
-                mode: 'update',
-                supabase_user_id: existingUser.id
-            };
-        }
-        const { data: createData, error: createError } = await supabase_1.supabaseAdmin.auth.admin.createUser({
-            email: normalizedEmail,
-            password,
-            email_confirm: true
-        });
-        if (createError) {
-            throw { status: 500, message: `Unable to create purchaser account: ${createError.message}` };
-        }
-        return {
-            email: normalizedEmail,
-            mode: 'create',
-            supabase_user_id: createData.user?.id || null
-        };
-    }
-    static async deriveBuyerPaymentStatus(buyerId, stand, arrearsStatus) {
-        const chargesAgg = await db_1.prisma.ledger_entries.aggregate({
+    static async getLedgerTotals(buyerIds) {
+        const rows = await db_1.prisma.ledger_entries.groupBy({
+            by: ['buyer_id', 'entry_type'],
             where: {
-                buyer_id: buyerId,
-                entry_type: { in: ['FEE', 'PENALTY'] }
+                buyer_id: { in: buyerIds },
+                OR: [
+                    { entry_type: { in: ['FEE', 'PENALTY'] } },
+                    { entry_type: { in: ['PAYMENT', 'REVERSAL'] }, is_verified: true },
+                ],
             },
-            _sum: { amount: true }
+            _sum: { amount: true },
         });
-        const paymentsAgg = await db_1.prisma.ledger_entries.aggregate({
-            where: {
-                buyer_id: buyerId,
-                entry_type: 'PAYMENT',
-                is_verified: true
-            },
-            _sum: { amount: true }
-        });
-        const reversalsAgg = await db_1.prisma.ledger_entries.aggregate({
-            where: {
-                buyer_id: buyerId,
-                entry_type: 'REVERSAL',
-                is_verified: true
-            },
-            _sum: { amount: true }
-        });
-        const standPrice = Number(stand.size_sqm) * Number(stand.price_per_sqm);
-        const totalCharges = Number(chargesAgg._sum.amount || 0);
-        const totalPayments = Number(paymentsAgg._sum.amount || 0) - Number(reversalsAgg._sum.amount || 0);
-        const outstanding = Math.max(0, standPrice + totalCharges - totalPayments);
-        if (outstanding <= 0) {
-            return client_1.PaymentStatus.FULLY_PAID;
+        const totals = new Map();
+        for (const row of rows) {
+            const total = totals.get(row.buyer_id) ?? { charges: 0, payments: 0 };
+            const amount = Number(row._sum.amount ?? 0);
+            if (row.entry_type === 'PAYMENT')
+                total.payments += amount;
+            else if (row.entry_type === 'REVERSAL')
+                total.payments -= amount;
+            else
+                total.charges += amount;
+            totals.set(row.buyer_id, total);
         }
-        return arrearsStatus ? client_1.PaymentStatus.IN_ARREARS : client_1.PaymentStatus.CURRENT;
+        return totals;
     }
     static async createBuyer(projectId, data) {
         const { stand_id, first_name, last_name, email, id_number, phone_number, allocation_date, total_contract_price, payment_plan_months, monthly_instalment, deposit_amount, legacy_customer_code } = data;
@@ -151,11 +108,9 @@ class BuyerService {
                 }
                 let resolvedUser = existingUser;
                 if (!resolvedUser) {
-                    const defaultPasswordHash = await bcryptjs_1.default.hash('password123', 12);
                     resolvedUser = await tx.users.create({
                         data: {
                             email: normalizedEmail,
-                            password_hash: defaultPasswordHash,
                             role: client_1.UserRole.BUYER
                         }
                     });
@@ -179,7 +134,6 @@ class BuyerService {
                     }
                 });
             });
-            await this.ensureBuyerPortalAccess(normalizedEmail, 'password123');
             return buyer;
         }
         catch (error) {
@@ -211,27 +165,35 @@ class BuyerService {
         }
         const buyers = await db_1.prisma.buyers.findMany({
             where,
-            include: { stand: true, user: true }
+            include: { stand: true, user: { select: safe_selects_1.safeUserSelect } }
         });
-        const buyersWithDerivedStatus = await Promise.all(buyers.map(async (buyer) => ({
-            ...buyer,
-            payment_status: await this.deriveBuyerPaymentStatus(buyer.id, buyer.stand, buyer.arrears_status)
-        })));
+        if (!buyers.length)
+            return [];
+        const totals = await this.getLedgerTotals(buyers.map((buyer) => buyer.id));
+        const buyersWithDerivedStatus = buyers.map((buyer) => {
+            const { charges, payments } = totals.get(buyer.id) ?? { charges: 0, payments: 0 };
+            const standPrice = Number(buyer.stand.size_sqm) * Number(buyer.stand.price_per_sqm);
+            const outstanding = standPrice + charges - payments;
+            const paymentStatus = outstanding <= 0
+                ? client_1.PaymentStatus.FULLY_PAID
+                : buyer.arrears_status ? client_1.PaymentStatus.IN_ARREARS : client_1.PaymentStatus.CURRENT;
+            return { ...buyer, payment_status: paymentStatus };
+        });
         if (payment_status) {
             return buyersWithDerivedStatus.filter((buyer) => buyer.payment_status === payment_status);
         }
         return buyersWithDerivedStatus;
     }
-    static async getBuyer(buyerId) {
+    static async getBuyer(buyerId, options = {}) {
         const buyer = await db_1.prisma.buyers.findUnique({
             where: { id: buyerId },
             include: {
                 stand: {
                     include: { project: true }
                 },
-                user: true,
+                user: { select: safe_selects_1.safeUserSelect },
                 config: true,
-                schedules: {
+                schedules: options.includeSchedule !== false && !options.primarySchedule && {
                     orderBy: { created_at: 'desc' },
                     take: 1,
                     include: {
@@ -243,8 +205,12 @@ class BuyerService {
         if (!buyer) {
             return null;
         }
+        if (options.includeSchedule !== false && options.primarySchedule) {
+            const schedule = await schedule_services_1.ScheduleService.getReadOnlySchedule(buyer.id);
+            return { ...buyer, schedules: schedule ? [schedule] : [] };
+        }
         if (buyer.schedules?.length) {
-            const computedSchedule = await schedule_services_1.ScheduleService.materializeSchedule(buyer.schedules[0], buyer.id);
+            const computedSchedule = await schedule_services_1.ScheduleService.materializeSchedule({ ...buyer.schedules[0], buyer }, buyer.id);
             return {
                 ...buyer,
                 schedules: computedSchedule ? [computedSchedule] : buyer.schedules
@@ -253,47 +219,26 @@ class BuyerService {
         return buyer;
     }
     static async getDashboardData(buyerId) {
-        const buyer = await db_1.prisma.buyers.findUnique({
-            where: { id: buyerId },
-            include: { stand: true }
-        });
+        const [buyer, ledgerEntries, totals, nextPayment] = await Promise.all([
+            db_1.prisma.buyers.findUnique({
+                where: { id: buyerId },
+                include: { stand: { include: { project: true } } },
+            }),
+            db_1.prisma.ledger_entries.findMany({ where: { buyer_id: buyerId }, orderBy: { created_at: 'desc' }, take: 5 }),
+            this.getLedgerTotals([buyerId]),
+            db_1.prisma.instalment_periods.findFirst({
+                where: { schedule: { buyer_id: buyerId, status: 'ACTIVE' }, due_date: { gte: new Date() } },
+                orderBy: { due_date: 'asc' },
+            }),
+        ]);
         if (!buyer)
             throw { status: 404, message: 'Buyer not found' };
-        const ledgerEntries = await db_1.prisma.ledger_entries.findMany({
-            where: { buyer_id: buyerId },
-            orderBy: { created_at: 'desc' },
-            take: 5
-        });
-        // Calculate actual outstanding: Sum(Charges/Penalties) - Sum(Payments)
-        const chargesAgg = await db_1.prisma.ledger_entries.aggregate({
-            where: { buyer_id: buyerId, entry_type: { in: ['FEE', 'PENALTY'] } },
-            _sum: { amount: true }
-        });
-        const paymentsAgg = await db_1.prisma.ledger_entries.aggregate({
-            where: { buyer_id: buyerId, entry_type: 'PAYMENT', is_verified: true },
-            _sum: { amount: true }
-        });
-        const reversalsAgg = await db_1.prisma.ledger_entries.aggregate({
-            where: { buyer_id: buyerId, entry_type: 'REVERSAL', is_verified: true },
-            _sum: { amount: true }
-        });
-        const totalCharges = Number(chargesAgg._sum.amount || 0);
-        const totalPayments = Number(paymentsAgg._sum.amount || 0) - Number(reversalsAgg._sum.amount || 0);
-        const totalPaid = totalPayments;
+        const { charges: totalCharges, payments: totalPaid } = totals.get(buyerId) ?? { charges: 0, payments: 0 };
         const totalPrice = Number(buyer.stand.size_sqm) * Number(buyer.stand.price_per_sqm);
-        // Outstanding includes the original price + any additional charges - payments
-        // Actually, in many systems, the "price" is just the initial charge. 
-        // Let's assume the schedule handles the price.
-        // If there's an active schedule, we should check it.
-        const nextPayment = await db_1.prisma.instalment_periods.findFirst({
-            where: {
-                schedule: { buyer_id: buyerId, status: 'ACTIVE' },
-                due_date: { gte: new Date() }
-            },
-            orderBy: { due_date: 'asc' }
-        });
-        const progressPct = Math.round((totalPaid / totalPrice) * 100);
+        const progressPct = totalPrice > 0 ? Math.min(100, Math.max(0, Math.round((totalPaid / totalPrice) * 100))) : 0;
         return {
+            first_name: buyer.first_name,
+            project_name: buyer.stand.project.name,
             stand_number: buyer.stand.stand_number,
             balance_status: buyer.arrears_status ? 'ARREARS' : 'HEALTHY',
             total_price: totalPrice,
@@ -326,7 +271,7 @@ class BuyerService {
     static async updateBuyerAccount(buyerId, data) {
         const buyer = await db_1.prisma.buyers.findUnique({
             where: { id: buyerId },
-            include: { user: true }
+            include: { user: { select: safe_selects_1.safeUserSelect } }
         });
         if (!buyer) {
             throw { status: 404, message: 'Buyer not found' };
@@ -339,14 +284,7 @@ class BuyerService {
         if (existingUser && existingUser.id !== buyer.user_id) {
             throw { status: 400, message: 'That email address is already in use.' };
         }
-        const { data: authUsers, error: authLookupError } = await supabase_1.supabaseAdmin.auth.admin.listUsers({
-            page: 1,
-            perPage: 1000
-        });
-        if (authLookupError) {
-            throw { status: 500, message: `Unable to query Supabase Auth users: ${authLookupError.message}` };
-        }
-        const existingAuthUser = authUsers.users.find((user) => user.email?.toLowerCase() === buyer.user.email.toLowerCase());
+        const existingAuthUser = await (0, supabase_1.findSupabaseAuthUserByEmail)(buyer.user.email);
         if (existingAuthUser) {
             const { error: updateAuthError } = await supabase_1.supabaseAdmin.auth.admin.updateUserById(existingAuthUser.id, {
                 email: nextEmail
@@ -357,11 +295,12 @@ class BuyerService {
         }
         return await db_1.prisma.users.update({
             where: { id: buyer.user_id },
-            data: { email: nextEmail }
+            data: { email: nextEmail },
+            select: safe_selects_1.safeUserSelect
         });
     }
     static async listBuyerAccounts(projectId) {
-        const buyers = await db_1.prisma.buyers.findMany({
+        const buyersRequest = db_1.prisma.buyers.findMany({
             where: { stand: { project_id: projectId } },
             include: {
                 user: true,
@@ -373,23 +312,16 @@ class BuyerService {
             ]
         });
         let authUsers = new Map();
-        try {
-            const { data, error } = await supabase_1.supabaseAdmin.auth.admin.listUsers({
-                page: 1,
-                perPage: 1000
-            });
-            if (error) {
-                console.error('Unable to query Supabase Auth users for buyer accounts', error);
-            }
-            else {
-                authUsers = new Map((data?.users || [])
-                    .filter((user) => user.email)
-                    .map((user) => [user.email.toLowerCase(), user]));
-            }
-        }
-        catch (error) {
+        const authLookup = (0, supabase_1.listAllSupabaseAuthUsers)()
+            .then((users) => {
+            authUsers = new Map(users
+                .filter((user) => user.email)
+                .map((user) => [user.email.toLowerCase(), user]));
+        })
+            .catch((error) => {
             console.error('Unexpected Supabase Auth lookup failure for buyer accounts', error);
-        }
+        });
+        const [buyers] = await Promise.all([buyersRequest, authLookup]);
         return buyers.map((buyer) => {
             const authUser = authUsers.get(buyer.user.email.toLowerCase());
             return {
@@ -406,15 +338,17 @@ class BuyerService {
             };
         });
     }
-    static async sendBuyerAccessEmail(buyerId) {
-        const buyer = await db_1.prisma.buyers.findUnique({
-            where: { id: buyerId },
+    static async sendBuyerAccessEmail(projectId, buyerId) {
+        const buyer = await db_1.prisma.buyers.findFirst({
+            where: { id: buyerId, stand: { project_id: projectId } },
             include: { user: true }
         });
         if (!buyer) {
             throw { status: 404, message: 'Buyer not found' };
         }
-        return await this.ensureBuyerPortalAccess(buyer.user.email);
+        const redirectTo = process.env.BUYER_ACCESS_RESET_URL || 'https://standvault.co.zw/portal/reset-password';
+        await auth_services_1.AuthService.forgotPassword(buyer.user.email, redirectTo);
+        return { mode: 'reset', email: buyer.user.email };
     }
     static async updateBuyerPassword(buyerId, newPassword) {
         const buyer = await db_1.prisma.buyers.findUnique({
@@ -430,11 +364,7 @@ class BuyerService {
             data: { password_hash: newPasswordHash, updated_at: new Date() }
         });
         // 2. Update Supabase Auth (if account exists)
-        const { data: authData } = await supabase_1.supabaseAdmin.auth.admin.listUsers({
-            page: 1,
-            perPage: 1000
-        });
-        const authUser = authData?.users.find(u => u.email?.toLowerCase() === buyer.user.email.toLowerCase());
+        const authUser = await (0, supabase_1.findSupabaseAuthUserByEmail)(buyer.user.email);
         if (authUser) {
             const { error } = await supabase_1.supabaseAdmin.auth.admin.updateUserById(authUser.id, {
                 password: newPassword,
@@ -448,44 +378,42 @@ class BuyerService {
     static async deletePurchaserAccount(buyerId) {
         const buyer = await db_1.prisma.buyers.findUnique({
             where: { id: buyerId },
-            include: { user: true, stand: true }
+            include: { user: { select: safe_selects_1.safeUserSelect }, stand: true }
         });
         if (!buyer)
             throw { status: 404, message: 'Buyer not found' };
         const userId = buyer.user_id;
         const standId = buyer.stand_id;
         const email = buyer.user.email;
-        console.log(`Starting full deletion for buyer ${buyerId} (User: ${userId}, Email: ${email})`);
+        const [ledgerCount, auditCount] = await Promise.all([
+            db_1.prisma.ledger_entries.count({ where: { buyer_id: buyerId } }),
+            db_1.prisma.audit_log.count({ where: { user_id: userId } }),
+        ]);
+        if (ledgerCount > 0 || auditCount > 0) {
+            throw {
+                status: 409,
+                message: 'Cannot delete a purchaser with existing financial ledger or audit records. Ledger history is immutable.'
+            };
+        }
         await db_1.prisma.$transaction(async (tx) => {
-            console.log('1. Deleting instalment periods...');
             await tx.instalment_periods.deleteMany({
                 where: { schedule: { buyer_id: buyerId } }
             });
-            console.log('2. Deleting instalment schedules...');
             await tx.instalment_schedules.deleteMany({
                 where: { buyer_id: buyerId }
             });
-            console.log('3. Deleting document versions...');
             await tx.document_versions.deleteMany({
                 where: { document: { buyer_id: buyerId } }
             });
-            console.log('4. Deleting documents...');
             await tx.documents.deleteMany({
                 where: { buyer_id: buyerId }
             });
-            console.log('5. Deleting pop submissions...');
             await tx.pop_submissions.deleteMany({
                 where: { buyer_id: buyerId }
             });
-            console.log('6. Deleting ledger entries...');
-            await tx.ledger_entries.deleteMany({
-                where: { buyer_id: buyerId }
-            });
-            console.log('7. Deleting milestones...');
             await tx.milestones.deleteMany({
                 where: { buyer_id: buyerId }
             });
-            console.log('8. Deleting notifications...');
             await tx.notifications.deleteMany({
                 where: {
                     OR: [
@@ -494,30 +422,21 @@ class BuyerService {
                     ]
                 }
             });
-            console.log('9. Deleting penalty calculations...');
             await tx.penalty_calculations.deleteMany({
                 where: { buyer_id: buyerId }
             });
-            console.log('10. Cleaning up tokens and dissociated audit logs...');
             await tx.tokens.deleteMany({
                 where: { user_id: userId }
-            });
-            await tx.audit_log.updateMany({
-                where: { user_id: userId },
-                data: { user_id: null }
             });
             await tx.project_admin_assignments.deleteMany({
                 where: { user_id: userId }
             });
-            console.log('11. Deleting buyer profile...');
             await tx.buyers.delete({
                 where: { id: buyerId }
             });
-            console.log('12. Deleting user account...');
             await tx.users.delete({
                 where: { id: userId }
             });
-            console.log('13. Reverting stand status...');
             await tx.stands.update({
                 where: { id: standId },
                 data: { status: client_1.StandStatus.AVAILABLE }
@@ -526,15 +445,9 @@ class BuyerService {
             timeout: 30000,
             maxWait: 5000
         });
-        console.log('14. Syncing with Supabase Auth...');
         try {
-            const { data: authUsers } = await supabase_1.supabaseAdmin.auth.admin.listUsers({
-                page: 1,
-                perPage: 1000
-            });
-            const authUser = authUsers?.users.find(u => u.email?.toLowerCase() === email.toLowerCase());
+            const authUser = await (0, supabase_1.findSupabaseAuthUserByEmail)(email);
             if (authUser) {
-                console.log(`Deleting Supabase user ${authUser.id}...`);
                 const { error } = await supabase_1.supabaseAdmin.auth.admin.deleteUser(authUser.id);
                 if (error)
                     console.error('Failed to delete Supabase user:', error.message);
@@ -543,8 +456,7 @@ class BuyerService {
         catch (err) {
             console.error('Unexpected error during Supabase sync:', err);
         }
-        console.log('Deletion completed successfully.');
-        return { message: 'Purchaser account and all associated records deleted successfully. Stand is now available.' };
+        return { message: 'Purchaser account deleted successfully. Stand is now available.' };
     }
 }
 exports.BuyerService = BuyerService;

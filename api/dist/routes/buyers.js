@@ -12,7 +12,8 @@ const penalty_services_1 = require("../services/penalty.services");
 const document_services_1 = require("../services/document.services");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
-router.get('/:buyer_id/dashboard', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.use('/:buyer_id', rbac_1.requireBuyerIsolation);
+router.get('/:buyer_id/dashboard', async (req, res, next) => {
     try {
         const data = await buyer_services_1.BuyerService.getDashboardData(req.params.buyer_id);
         res.json(data);
@@ -21,9 +22,12 @@ router.get('/:buyer_id/dashboard', rbac_1.requireBuyerIsolation, async (req, res
         next(err);
     }
 });
-router.get('/:buyer_id', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id', async (req, res, next) => {
     try {
-        const buyer = await buyer_services_1.BuyerService.getBuyer(req.params.buyer_id);
+        const buyer = await buyer_services_1.BuyerService.getBuyer(req.params.buyer_id, {
+            includeSchedule: req.query.includeSchedule !== 'false',
+            primarySchedule: req.query.primarySchedule === 'true',
+        });
         if (!buyer)
             return next({ status: 404, message: 'Buyer not found' });
         res.json(buyer);
@@ -32,16 +36,22 @@ router.get('/:buyer_id', rbac_1.requireBuyerIsolation, async (req, res, next) =>
         next(err);
     }
 });
-router.patch('/:buyer_id/details', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+const httpUrl = zod_1.z.url({ protocol: /^https?$/ });
+const validDateString = zod_1.z.string().refine((val) => !Number.isNaN(new Date(val).getTime()), 'Invalid date');
+router.patch('/:buyer_id/details', async (req, res, next) => {
     try {
-        // Only personal details allowed, no ledger mutation here
+        const isAdmin = req.user?.role === 'SYSTEM_ADMIN' || req.user?.role === 'PROJECT_ADMIN';
         const schema = zod_1.z.object({
             first_name: zod_1.z.string().optional(),
             last_name: zod_1.z.string().optional(),
             id_number: zod_1.z.string().optional(),
-            phone_number: zod_1.z.string().optional()
+            phone_number: zod_1.z.string().optional(),
+            allocation_date: validDateString.optional()
         });
         const parsed = schema.parse(req.body);
+        if (!isAdmin) {
+            delete parsed.allocation_date;
+        }
         const updated = await buyer_services_1.BuyerService.updateBuyerDetails(req.params.buyer_id, parsed);
         res.json(updated);
     }
@@ -49,7 +59,7 @@ router.patch('/:buyer_id/details', rbac_1.requireBuyerIsolation, async (req, res
         next(err);
     }
 });
-router.patch('/:buyer_id/account', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.patch('/:buyer_id/account', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             email: zod_1.z.string().email()
@@ -62,7 +72,7 @@ router.patch('/:buyer_id/account', rbac_1.requireBuyerIsolation, async (req, res
         next(err);
     }
 });
-router.get('/:buyer_id/schedule', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/schedule', async (req, res, next) => {
     try {
         const schedule = await schedule_services_1.ScheduleService.getSchedule(req.params.buyer_id);
         if (!schedule)
@@ -94,7 +104,7 @@ router.post('/:buyer_id/schedule', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PRO
         next(err);
     }
 });
-router.get('/:buyer_id/balance', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/balance', async (req, res, next) => {
     try {
         const balance = await schedule_services_1.ScheduleService.getBalance(req.params.buyer_id);
         res.json(balance);
@@ -103,7 +113,7 @@ router.get('/:buyer_id/balance', rbac_1.requireBuyerIsolation, async (req, res, 
         next(err);
     }
 });
-router.get('/:buyer_id/balance/breakdown', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/balance/breakdown', async (req, res, next) => {
     try {
         const breakdown = await schedule_services_1.ScheduleService.getBalanceBreakdown(req.params.buyer_id);
         res.json(breakdown);
@@ -112,7 +122,7 @@ router.get('/:buyer_id/balance/breakdown', rbac_1.requireBuyerIsolation, async (
         next(err);
     }
 });
-router.get('/:buyer_id/ledger', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/ledger', async (req, res, next) => {
     try {
         const ledger = await ledger_services_1.LedgerService.getLedger(req.params.buyer_id);
         res.json(ledger);
@@ -126,11 +136,12 @@ router.post('/:buyer_id/ledger/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
             description: zod_1.z.string().optional(),
-            effective_date: zod_1.z.string(), // ISO desc
-            file_url: zod_1.z.string().url().optional(),
+            effective_date: validDateString,
+            file_url: httpUrl.optional(),
             allocation_type: zod_1.z.enum(['STAND', 'FEE']).optional(),
             allocation_target_id: zod_1.z.string().optional(),
-            payment_method: zod_1.z.string().optional()
+            payment_method: zod_1.z.string().optional(),
+            reference: zod_1.z.string().optional()
         });
         const parsed = schema.parse(req.body);
         const entry = await ledger_services_1.LedgerService.addPayment(req.params.buyer_id, parsed, req.user.userId);
@@ -145,7 +156,7 @@ router.post('/:buyer_id/ledger/reversals', (0, rbac_1.requireRole)(['SYSTEM_ADMI
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
             description: zod_1.z.string().min(1),
-            effective_date: zod_1.z.string(),
+            effective_date: validDateString,
             reverses_id: zod_1.z.string()
         });
         const parsed = schema.parse(req.body);
@@ -194,14 +205,14 @@ router.post('/:buyer_id/penalty/calculate', (0, rbac_1.requireRole)(['SYSTEM_ADM
 });
 router.post('/:buyer_id/penalty/:calc_id/approve', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
     try {
-        const entry = await penalty_services_1.PenaltyService.approvePenalty(req.params.calc_id, req.user.userId);
+        const entry = await penalty_services_1.PenaltyService.approvePenalty(req.params.calc_id, req.user.userId, req.params.buyer_id);
         res.json(entry);
     }
     catch (err) {
         next(err);
     }
 });
-router.get('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/pop', async (req, res, next) => {
     try {
         const submissions = await pop_services_1.PopService.listBuyerSubmissions(req.params.buyer_id);
         res.json(submissions);
@@ -210,16 +221,16 @@ router.get('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, next
         next(err);
     }
 });
-router.post('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.post('/:buyer_id/pop', async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
-            payment_date: zod_1.z.string(),
-            file_url: zod_1.z.string().url(),
+            payment_date: validDateString,
+            file_url: httpUrl,
             payment_method: zod_1.z.string().optional(),
             reference_number: zod_1.z.string().optional(),
             notes: zod_1.z.string().optional(),
-            allocation_type: zod_1.z.string().optional(),
+            allocation_type: zod_1.z.enum(['STAND', 'FEE']).optional(),
             allocation_target_id: zod_1.z.string().nullable().optional()
         });
         const parsed = schema.parse(req.body);
@@ -230,7 +241,7 @@ router.post('/:buyer_id/pop', rbac_1.requireBuyerIsolation, async (req, res, nex
         next(err);
     }
 });
-router.get('/:buyer_id/documents', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/documents', async (req, res, next) => {
     try {
         const docs = await document_services_1.DocumentService.listDocuments(req.params.buyer_id);
         res.json(docs);
@@ -239,7 +250,7 @@ router.get('/:buyer_id/documents', rbac_1.requireBuyerIsolation, async (req, res
         next(err);
     }
 });
-router.get('/:buyer_id/documents/balance-confirmation', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.get('/:buyer_id/documents/balance-confirmation', async (req, res, next) => {
     try {
         const breakdown = await schedule_services_1.ScheduleService.getBalanceBreakdown(req.params.buyer_id);
         const letter = {
@@ -258,7 +269,7 @@ router.post('/:buyer_id/documents', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PR
         const schema = zod_1.z.object({
             title: zod_1.z.string().min(1),
             document_type: zod_1.z.string().min(1),
-            file_url: zod_1.z.string().url()
+            file_url: httpUrl
         });
         const parsed = schema.parse(req.body);
         const doc = await document_services_1.DocumentService.uploadDocument(req.params.buyer_id, parsed, req.user.userId);
@@ -271,7 +282,10 @@ router.post('/:buyer_id/documents', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PR
 router.post('/:buyer_id/password', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
-            password: zod_1.z.string().min(6)
+            password: zod_1.z
+                .string()
+                .min(8, 'Use at least 8 characters.')
+                .refine((p) => Buffer.byteLength(p) <= 72, 'Use a password that fits within 72 UTF-8 bytes.')
         });
         const { password } = schema.parse(req.body);
         const result = await buyer_services_1.BuyerService.updateBuyerPassword(req.params.buyer_id, password);

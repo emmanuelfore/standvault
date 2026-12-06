@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, CheckCircle2, Mail } from 'lucide-react';
 import api from '../lib/api';
 
 const ForgotPassword = () => {
-  const [email, setEmail] = useState('');
+  const location = useLocation();
+  const [email, setEmail] = useState(() => typeof location.state?.email === 'string' ? location.state.email : '');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
@@ -16,7 +17,8 @@ const ForgotPassword = () => {
 
     try {
       await api.post('/auth/forgot-password', {
-        email,
+        email: email.trim(),
+        audience: 'admin',
         redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}reset-password`
       });
       setSuccess(true);
@@ -41,7 +43,7 @@ const ForgotPassword = () => {
             <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
             <div>
               <p className="font-bold">Reset email sent</p>
-              <p className="text-sm mt-1">Check your inbox for the password reset link.</p>
+              <p className="text-sm mt-1">Check your inbox and spam folder for a link to reset your password.</p>
             </div>
           </div>
         ) : (
@@ -52,6 +54,7 @@ const ForgotPassword = () => {
                 <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-secondary-500" size={18} />
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-12 pr-4 focus:ring-4 focus:ring-primary-600/20 focus:border-primary-500/50 outline-none transition-all text-white"

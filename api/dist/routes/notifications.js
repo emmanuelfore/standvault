@@ -5,8 +5,8 @@ const auth_1 = require("../middlewares/auth");
 const rbac_1 = require("../middlewares/rbac");
 const notification_services_1 = require("../services/notification.services");
 const router = (0, express_1.Router)();
-router.use(auth_1.authMiddleware);
-router.get('/mine', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.use(auth_1.authMiddleware, (0, rbac_1.requireRole)(['BUYER']));
+router.get('/mine', async (req, res, next) => {
     try {
         // Assuming buyer context uses buyer_id from profile
         const buyerId = req.user.buyerId;
@@ -19,7 +19,7 @@ router.get('/mine', rbac_1.requireBuyerIsolation, async (req, res, next) => {
         next(err);
     }
 });
-router.patch('/read-all', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.patch('/read-all', async (req, res, next) => {
     try {
         const buyerId = req.user.buyerId;
         if (!buyerId)
@@ -31,7 +31,7 @@ router.patch('/read-all', rbac_1.requireBuyerIsolation, async (req, res, next) =
         next(err);
     }
 });
-router.patch('/:id/read', rbac_1.requireBuyerIsolation, async (req, res, next) => {
+router.patch('/:id/read', async (req, res, next) => {
     try {
         const buyerId = req.user.buyerId;
         if (!buyerId)

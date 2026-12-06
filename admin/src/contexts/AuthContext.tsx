@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import api from '../lib/api';
 import { supabase } from '../lib/supabase';
 
@@ -12,7 +12,7 @@ interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<User>;
+  signIn: (email: string, password: string, organization?: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -42,17 +42,16 @@ const normalizeUser = (raw: any): User | null => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => getStoredUser());
   const [loading, setLoading] = useState(true);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     let mounted = true;
 
-    const syncSession = async () => {
-      const { data } = await supabase.auth.getSession();
-      const accessToken = data.session?.access_token;
-
-      if (!mounted) return;
+    const hydrateFromToken = async (accessToken: string | undefined) => {
+      const seq = ++requestSeqRef.current;
 
       if (!accessToken) {
+        if (!mounted || seq !== requestSeqRef.current) return;
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);
@@ -67,75 +66,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             Authorization: `Bearer ${accessToken}`
           }
         });
+        if (!mounted || seq !== requestSeqRef.current) return;
         const normalized = normalizeUser(response.data.user);
         localStorage.setItem('user', JSON.stringify(normalized));
         setUser(normalized);
-      } catch (err) {
+      } catch {
+        if (!mounted || seq !== requestSeqRef.current) return;
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);
       } finally {
-        setLoading(false);
+        if (mounted && seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     };
 
-    syncSession();
+    const syncSession = async () => {
+      const { data } = await supabase.auth.getSession();
+      if (!mounted) return;
+      await hydrateFromToken(data.session?.access_token);
+    };
+
+    void syncSession();
 
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
-      if (session?.access_token) {
-        localStorage.setItem('token', session.access_token);
-        api.get('/auth/me', {
-          headers: { Authorization: `Bearer ${session.access_token}` }
-        }).then((response) => {
-          const normalized = normalizeUser(response.data.user);
-          localStorage.setItem('user', JSON.stringify(normalized));
-          setUser(normalized);
-        }).catch(() => {
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          setUser(null);
-        });
-      } else {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        setUser(null);
-      }
-      setLoading(false);
+      setLoading(true);
+      void hydrateFromToken(session?.access_token);
     });
 
     return () => {
       mounted = false;
+      requestSeqRef.current += 1;
       subscription.unsubscribe();
     };
   }, []);
 
-  const signIn = async (email: string, password: string) => {
-    const response = await api.post('/auth/login', { identifier: email, password });
+  const signIn = async (email: string, password: string, organization?: string) => {
+    const response = await api.post('/auth/login', { identifier: email, password, organization, audience: 'admin' });
     const { token, refreshToken, user: rawUser } = response.data;
-    const user = normalizeUser(rawUser);
-    if (!user?.id) {
+    const normalizedUser = normalizeUser(rawUser);
+    if (!normalizedUser?.id) {
       throw new Error('Login returned an unexpected user shape.');
     }
+    if (normalizedUser.role === 'BUYER') {
+      throw new Error('Use Buyer Portal sign-in for your purchase account.');
+    }
 
+    requestSeqRef.current += 1;
     await supabase.auth.setSession({
       access_token: token,
       refresh_token: refreshToken
     });
 
+    requestSeqRef.current += 1;
     localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(user));
-    setUser(user);
-    return user;
+    localStorage.setItem('user', JSON.stringify(normalizedUser));
+    setUser(normalizedUser);
+    setLoading(false);
+    return normalizedUser;
   };
 
   const logout = async () => {
-    await supabase.auth.signOut();
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    setUser(null);
+    requestSeqRef.current += 1;
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      requestSeqRef.current += 1;
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      setUser(null);
+      setLoading(false);
+    }
   };
 
   return (

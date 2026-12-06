@@ -50,7 +50,7 @@ const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, proj
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const text = (event.target?.result as string).replace(/\r/g, '');
+        const text = (event.target?.result as string).replace(/^\uFEFF/, '').replace(/\r/g, '');
         const lines = text.split('\n');
         const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase());
 
@@ -58,21 +58,46 @@ const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, proj
         const missing = required.filter(h => !headers.includes(h));
         if (missing.length > 0) {
           setError(`CSV is missing required headers: ${missing.join(', ')}`);
+          setData([]);
           return;
         }
 
-        const result = lines.slice(1).filter(line => line.trim()).map(line => {
+        const validationErrors: string[] = [];
+        const result = lines.slice(1).filter(line => line.trim()).map((line, index) => {
+          const rowNum = index + 2;
           const values = parseCsvLine(line);
           const obj: any = {};
           headers.forEach((header, i) => {
+            const rawValue = values[i] ?? '';
             if (header === 'size_sqm' || header === 'price_per_sqm') {
-              obj[header] = Number(values[i]);
+              obj[header] = Number(rawValue);
+            } else if (header === 'status') {
+              if (rawValue !== '') {
+                obj[header] = rawValue;
+              }
             } else {
-              obj[header] = values[i];
+              obj[header] = rawValue;
             }
           });
+
+          if (!obj.stand_number) {
+            validationErrors.push(`Row ${rowNum}: stand_number is required`);
+          }
+          if (!Number.isFinite(obj.size_sqm) || obj.size_sqm <= 0) {
+            validationErrors.push(`Row ${rowNum}: size_sqm must be a positive number`);
+          }
+          if (!Number.isFinite(obj.price_per_sqm) || obj.price_per_sqm <= 0) {
+            validationErrors.push(`Row ${rowNum}: price_per_sqm must be a positive number`);
+          }
+
           return obj;
         });
+
+        if (validationErrors.length > 0) {
+          setError(validationErrors.slice(0, 3).join('; ') + (validationErrors.length > 3 ? ` (+${validationErrors.length - 3} more)` : ''));
+          setData([]);
+          return;
+        }
 
         setError('');
         setData(result);
@@ -85,6 +110,20 @@ const BulkImportModal: React.FC<BulkImportModalProps> = ({ isOpen, onClose, proj
 
   const handleSubmit = async () => {
     if (data.length === 0) return;
+
+    const invalidRow = data.find(
+      (row) =>
+        !row.stand_number ||
+        !Number.isFinite(Number(row.size_sqm)) ||
+        Number(row.size_sqm) <= 0 ||
+        !Number.isFinite(Number(row.price_per_sqm)) ||
+        Number(row.price_per_sqm) <= 0
+    );
+    if (invalidRow) {
+      setError('All rows must have a stand number and positive numeric size_sqm and price_per_sqm.');
+      return;
+    }
+
     setLoading(true);
     setError('');
 

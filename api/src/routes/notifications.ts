@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middlewares/auth';
-import { requireBuyerIsolation } from '../middlewares/rbac';
+import { requireRole } from '../middlewares/rbac';
 import { NotificationService } from '../services/notification.services';
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, requireRole(['BUYER']));
 
-router.get('/mine', requireBuyerIsolation, async (req: any, res, next) => {
+router.get('/mine', async (req: any, res, next) => {
   try {
     // Assuming buyer context uses buyer_id from profile
     const buyerId = req.user.buyerId; 
@@ -19,7 +19,7 @@ router.get('/mine', requireBuyerIsolation, async (req: any, res, next) => {
   }
 });
 
-router.patch('/read-all', requireBuyerIsolation, async (req: any, res, next) => {
+router.patch('/read-all', async (req: any, res, next) => {
   try {
     const buyerId = req.user.buyerId;
     if (!buyerId) throw { status: 403, message: 'Not a buyer' };
@@ -30,7 +30,7 @@ router.patch('/read-all', requireBuyerIsolation, async (req: any, res, next) => 
   }
 });
 
-router.patch('/:id/read', requireBuyerIsolation, async (req: any, res, next) => {
+router.patch('/:id/read', async (req: any, res, next) => {
   try {
     const buyerId = req.user.buyerId;
     if (!buyerId) throw { status: 403, message: 'Not a buyer' };

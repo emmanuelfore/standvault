@@ -20,10 +20,10 @@ class ReconciliationService {
             orderBy: { start_date: 'desc' }
         });
     }
-    static async closePeriod(periodId, userId) {
+    static async closePeriod(periodId, userId, projectId) {
         return await db_1.prisma.$transaction(async (tx) => {
             const period = await tx.reconciliation_periods.findUnique({
-                where: { id: periodId }
+                where: { id: periodId, project_id: projectId }
             });
             if (!period)
                 throw { status: 404, message: 'Period not found' };

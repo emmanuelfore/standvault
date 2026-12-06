@@ -1,3 +1,4 @@
+import AttachPaymentProof from '../components/AttachPaymentProof';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { 
@@ -32,7 +33,7 @@ import AddDocumentModal from '../components/AddDocumentModal';
 import TablePagination from '../components/TablePagination';
 import { usePagination } from '../hooks/usePagination';
 import SetPasswordModal from '../components/SetPasswordModal';
-import { getReachableProofUrl } from '../lib/proofUrl';
+import { resolveProofUrl } from '../lib/proofUrl';
 
 const toAmount = (value: unknown) => {
   const parsed = Number(value ?? 0);
@@ -72,39 +73,55 @@ const BuyerProfile = () => {
   const [isGeneratingSchedule] = useState(false);
   const [asAtDate, setAsAtDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  const fetchData = useCallback(async () => {
-    if (!id) {
-      setLoading(false);
-      return;
-    }
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [detailRevision, setDetailRevision] = useState(0);
+  const projectId = buyer?.stand?.project_id || selectedProject?.id;
+
+  const fetchData = useCallback(async (signal?: AbortSignal) => {
+    if (!id) { setLoading(false); return; }
     setLoading(true);
     try {
-      const [buyerRes, ledgerRes, docsRes, scheduleRes] = await Promise.all([
-        api.get(`/buyers/${id}`),
-        api.get(`/buyers/${id}/ledger`),
-        api.get(`/buyers/${id}/documents`),
-        api.get(`/buyers/${id}/schedule`).catch(() => ({ data: null }))
+      const [buyerRes, ledgerRes] = await Promise.all([
+        api.get("/buyers/" + id, { signal, params: { primarySchedule: true } }),
+        api.get("/buyers/" + id + "/ledger", { signal }),
       ]);
-      
+      if (signal?.aborted) return;
       setBuyer(buyerRes.data);
       setLedger(ledgerRes.data);
-      setDocuments(docsRes.data);
-      setSchedule(scheduleRes.data || buyerRes.data?.schedules?.[0] || null);
-
-      if (selectedProject) {
-         const auditRes = await api.get(`/projects/${selectedProject.id}/audit-logs?entity_id=${id}`);
-         setAuditLogs(auditRes.data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch buyer data', err);
+      setSchedule(buyerRes.data?.schedules?.[0] || null);
+    } catch (error) {
+      if (!signal?.aborted) { setBuyer(null); console.error('Failed to fetch buyer profile', error); }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [id, selectedProject]);
+  }, [id]);
 
   useEffect(() => {
-    fetchData();
+    const controller = new AbortController();
+    void fetchData(controller.signal);
+    return () => controller.abort();
   }, [fetchData]);
+
+  useEffect(() => {
+    if (loading || !id || (activeTab !== 'documents' && activeTab !== 'audit')) return;
+    if (activeTab === 'audit' && !projectId) return;
+    const controller = new AbortController();
+    const url = activeTab === 'documents' ? '/buyers/' + id + '/documents'
+      : '/projects/' + projectId + '/audit-logs?entity_id=' + encodeURIComponent(id);
+    const setDetails = activeTab === 'documents' ? setDocuments : setAuditLogs;
+    setDetails([]);
+    setDetailLoading(true);
+    setDetailError('');
+    void api.get(url, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setDetails(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setDetailError('Could not load this section.');
+    }).finally(() => {
+      if (!controller.signal.aborted) setDetailLoading(false);
+    });
+    return () => controller.abort();
+  }, [activeTab, id, projectId, detailRevision, loading]);
 
   useEffect(() => {
     const requestedTab = searchParams.get('tab');
@@ -122,14 +139,14 @@ const BuyerProfile = () => {
   };
 
   const handleSendAccess = async () => {
-    if (!selectedProject || !buyer?.id) return;
+    if (!projectId || !buyer?.id) return;
     setSendingAccess(true);
     setAccessMessage('');
     try {
-      const response = await api.post(`/projects/${selectedProject.id}/buyer-accounts/${buyer.id}/send-access`);
-      setAccessMessage(response.data.mode === 'invite' ? 'Invitation email sent.' : 'Password reset email sent.');
+      await api.post(`/projects/${projectId}/buyer-accounts/${buyer.id}/send-access`);
+      setAccessMessage('Password reset email requested.');
     } catch (err: any) {
-      setAccessMessage(err.response?.data?.error || 'Failed to send access email.');
+      setAccessMessage(err.response?.data?.error || err.response?.data?.message || 'Failed to send access email.');
     } finally {
       setSendingAccess(false);
     }
@@ -170,9 +187,9 @@ const BuyerProfile = () => {
         sourceType: 'VIRTUAL'
     };
 
-    // 2. Identify Deposit: Mark the first verified payment as Deposit
+    // 2. Identify Deposit: Mark the first verified stand payment as Deposit
     const sortedVerifiedLedger = [...(ledger || [])]
-        .filter(e => e.entry_type === 'PAYMENT' && e.is_verified)
+        .filter(e => e.entry_type === 'PAYMENT' && e.is_verified && e.allocation_type !== 'FEE')
         .sort((a, b) => new Date(a.effective_date || a.created_at).getTime() - new Date(b.effective_date || b.created_at).getTime());
     
     const firstPaymentId = sortedVerifiedLedger[0]?.id;
@@ -195,39 +212,51 @@ const BuyerProfile = () => {
 
     let runningBalance = 0;
     let totalPoolCounted = 0;
-    const depositRequired = standPrincipal * (buyer?.config?.deposit_pct / 100 || 0);
+    const depositRequired =
+      buyer?.deposit_amount != null
+        ? Number(buyer.deposit_amount)
+        : buyer?.config?.deposit_type === 'FIXED'
+          ? Number(buyer?.config?.deposit_amount || 0)
+          : standPrincipal * (Number(buyer?.config?.deposit_pct || 0) / 100);
 
     return combined.map(entry => {
         let allocationBreakdown = "";
         const amount = Number(entry.amount);
 
-        if (entry.entry_type === 'DEBIT' || entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY' || entry.entry_type === 'REVERSAL') {
+        if (
+          entry.entry_type === 'DEBIT' ||
+          entry.entry_type === 'FEE' ||
+          entry.entry_type === 'PENALTY' ||
+          (entry.entry_type === 'REVERSAL' && entry.is_verified)
+        ) {
             runningBalance += amount;
         } else if (entry.entry_type === 'PAYMENT' && entry.is_verified) {
             runningBalance -= amount;
-            
-            // Calculate virtual allocation
-            const startOfPayment = totalPoolCounted;
-            const endOfPayment = totalPoolCounted + amount;
-            
-            if (startOfPayment < depositRequired) {
-                allocationBreakdown = "DEPOSIT";
-            }
-            
-            let periodEdge = depositRequired;
-            schedule?.periods?.forEach((p: any) => {
-                const pTotal = Number(p.total_expected);
-                const pStart = periodEdge;
-                const pEnd = periodEdge + pTotal;
-                
-                if (endOfPayment > pStart && startOfPayment < pEnd) {
-                    if (allocationBreakdown) allocationBreakdown += ", ";
-                    allocationBreakdown += `PERIOD ${p.period_number}`;
+
+            if (entry.allocation_type !== 'FEE') {
+                // Calculate virtual allocation against stand deposit & instalments
+                const startOfPayment = totalPoolCounted;
+                const endOfPayment = totalPoolCounted + amount;
+
+                if (startOfPayment < depositRequired) {
+                    allocationBreakdown = "DEPOSIT";
                 }
-                periodEdge = pEnd;
-            });
-            
-            totalPoolCounted += amount;
+
+                let periodEdge = depositRequired;
+                schedule?.periods?.forEach((p: any) => {
+                    const pTotal = Number(p.total_expected);
+                    const pStart = periodEdge;
+                    const pEnd = periodEdge + pTotal;
+
+                    if (endOfPayment > pStart && startOfPayment < pEnd) {
+                        if (allocationBreakdown) allocationBreakdown += ", ";
+                        allocationBreakdown += `PERIOD ${p.period_number}`;
+                    }
+                    periodEdge = pEnd;
+                });
+
+                totalPoolCounted += amount;
+            }
         }
 
         return { ...entry, runningBalance, allocationBreakdown };
@@ -328,6 +357,8 @@ const BuyerProfile = () => {
     .reduce((sum, e) => sum + Number(e.amount), 0);
 
   const remainingBalance = Math.max(0, (totalContractValue + totalCharges) - totalPaid);
+  const totalOwed = totalContractValue + totalCharges;
+  const paidPct = totalOwed > 0 ? (totalPaid / totalOwed) * 100 : 0;
 
   return (
     <div className="flex flex-col gap-8 animate-in">
@@ -390,13 +421,13 @@ const BuyerProfile = () => {
           <h3 className="text-2xl font-bold mt-1 text-green-400">
             ${totalPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             <span className="text-xs font-medium ml-2 text-secondary-500">
-              ({((totalPaid / (totalContractValue + totalCharges)) * 100).toFixed(1)}%)
+              ({paidPct.toFixed(1)}%)
             </span>
           </h3>
           <div className="w-full bg-secondary-900 h-1.5 rounded-full mt-3 overflow-hidden">
              <div 
                className="bg-green-500 h-full transition-all duration-1000" 
-               style={{ width: `${Math.min(100, (totalPaid / (totalContractValue + totalCharges)) * 100)}%` }}
+               style={{ width: `${Math.min(100, Math.max(0, paidPct))}%` }}
              ></div>
           </div>
         </div>
@@ -521,6 +552,7 @@ const BuyerProfile = () => {
                             "px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-tighter",
                             entry.entry_type === 'PAYMENT' ? 'bg-green-500/10 text-green-400' : 
                             entry.entry_type === 'FEE' ? 'bg-orange-500/10 text-orange-400' : 
+                            entry.entry_type === 'REVERSAL' ? 'bg-red-500/10 text-red-400' :
                             entry.entry_type === 'DEBIT' ? 'bg-primary-500/10 text-primary-400' :
                             'bg-blue-500/10 text-blue-400'
                           )}>
@@ -528,7 +560,7 @@ const BuyerProfile = () => {
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          {(entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY' || entry.entry_type === 'DEBIT') ? `$${Number(entry.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+                          {(entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY' || entry.entry_type === 'DEBIT' || entry.entry_type === 'REVERSAL') ? `$${Number(entry.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
                         </td>
                         <td className="px-6 py-4 text-right">
                           {entry.entry_type === 'PAYMENT' ? `$${Number(entry.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
@@ -538,9 +570,9 @@ const BuyerProfile = () => {
                         </td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-3">
-                            {getReachableProofUrl(entry.pop_submissions?.[0]?.file_url) && (
+                            {resolveProofUrl(entry.pop_submissions?.[0]?.file_url) && (
                                 <a 
-                                    href={getReachableProofUrl(entry.pop_submissions?.[0]?.file_url)} 
+                                    href={resolveProofUrl(entry.pop_submissions?.[0]?.file_url)}
                                     target="_blank" 
                                     rel="noreferrer"
                                     title="View Proof of Payment"
@@ -548,6 +580,11 @@ const BuyerProfile = () => {
                                 >
                                     <FileText size={14} />
                                 </a>
+                            )}
+                            {entry.entry_type === "PAYMENT" && !entry.pop_submissions?.length && buyer?.stand?.project_id && (
+                              <AttachPaymentProof projectId={buyer.stand.project_id} paymentId={entry.id}
+                                onAttached={(proof) => setLedger((rows) => rows.map((row) => row.id === entry.id
+                                  ? { ...row, pop_submissions: [proof] } : row))} />
                             )}
                             <span className={cn(
                                 "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase",
@@ -561,7 +598,7 @@ const BuyerProfile = () => {
                     ))}
                     {filteredLedger.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-6 py-12 text-center text-secondary-500 italic">No statement entries found for this period.</td>
+                        <td colSpan={7} className="px-6 py-12 text-center text-secondary-500 italic">No statement entries found for this period.</td>
                       </tr>
                     )}
                   </tbody>
@@ -626,23 +663,29 @@ const BuyerProfile = () => {
                           ${fee.remaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </td>
                         <td className="px-6 py-4">
-                          <div className="flex flex-col gap-1.5 min-w-[120px]">
-                            <div className="flex justify-between items-center text-[9px] font-black uppercase tracking-widest">
-                                <span className={fee.remaining === 0 ? "text-green-400" : "text-secondary-500"}>
-                                    {fee.remaining === 0 ? 'Settled' : 'Outstanding'}
-                                </span>
-                                <span className="text-secondary-400">{Math.round((fee.paid / Number(fee.amount)) * 100)}%</span>
-                            </div>
-                            <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden">
-                                <div 
-                                    className={cn(
-                                        "h-full rounded-full transition-all duration-500",
-                                        fee.remaining === 0 ? "bg-green-500" : "bg-primary-500"
-                                    )}
-                                    style={{ width: `${(fee.paid / Number(fee.amount)) * 100}%` }}
-                                />
-                            </div>
-                          </div>
+                          {(() => {
+                            const feeAmt = Number(fee.amount);
+                            const feePct = feeAmt > 0 ? Math.min(100, Math.max(0, (fee.paid / feeAmt) * 100)) : 0;
+                            return (
+                              <div className="flex flex-col gap-1.5 min-w-[120px]">
+                                <div className="flex justify-between items-center text-[9px] font-black uppercase tracking-widest">
+                                    <span className={fee.remaining === 0 ? "text-green-400" : "text-secondary-500"}>
+                                        {fee.remaining === 0 ? 'Settled' : 'Outstanding'}
+                                    </span>
+                                    <span className="text-secondary-400">{Math.round(feePct)}%</span>
+                                </div>
+                                <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden">
+                                    <div 
+                                        className={cn(
+                                            "h-full rounded-full transition-all duration-500",
+                                            fee.remaining === 0 ? "bg-green-500" : "bg-primary-500"
+                                        )}
+                                        style={{ width: `${feePct}%` }}
+                                    />
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                     ))}
@@ -762,7 +805,10 @@ const BuyerProfile = () => {
             </div>
           )}
 
-          {activeTab === 'documents' && (
+          {(activeTab === 'documents' || activeTab === 'audit') && detailLoading && <p role="status" className="p-6 text-secondary-400">Loading…</p>}
+          {(activeTab === 'documents' || activeTab === 'audit') && detailError && <p role="alert" className="p-6 text-rose-300">{detailError} <button type="button" className="underline" onClick={() => setDetailRevision((value) => value + 1)}>Retry</button></p>}
+
+          {activeTab === 'documents' && !detailLoading && !detailError && (
             <div className="p-8 animate-in grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {documents.map((doc, idx) => (
                 <div key={idx} className="p-4 rounded-2xl bg-white/5 border border-white/10 flex flex-col gap-4 glass-hover group">
@@ -799,7 +845,7 @@ const BuyerProfile = () => {
             </div>
           )}
 
-          {activeTab === 'audit' && (
+          {activeTab === 'audit' && !detailLoading && !detailError && (
             <div className="p-6 animate-in">
               <div className="flex flex-col gap-6">
                 {auditLogs.map((log, i) => (
@@ -871,7 +917,7 @@ const BuyerProfile = () => {
                       <div className="flex items-center gap-3 flex-wrap">
                         <button
                           onClick={handleSendAccess}
-                          disabled={sendingAccess || !selectedProject}
+                          disabled={sendingAccess || !projectId}
                           className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white rounded-xl text-sm font-bold transition-all flex items-center gap-2"
                         >
                           <MailCheck size={16} />
@@ -922,14 +968,14 @@ const BuyerProfile = () => {
         onClose={() => setIsPaymentModalOpen(false)}
         buyerId={id!}
         buyerName={`${buyer.first_name} ${buyer.last_name}`}
-        onSuccess={fetchData}
+        onSuccess={() => void fetchData()}
       />
 
       <EditBuyerModal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
         buyer={buyer}
-        onSuccess={fetchData}
+        onSuccess={() => void fetchData()}
       />
 
       <AddFeeModal
@@ -937,14 +983,14 @@ const BuyerProfile = () => {
         onClose={() => setIsFeeModalOpen(false)}
         buyerId={id!}
         buyerName={`${buyer.first_name} ${buyer.last_name}`}
-        onSuccess={fetchData}
+        onSuccess={() => void fetchData()}
       />
 
       <SetPasswordModal
         isOpen={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
         buyer={buyer}
-        onSuccess={fetchData}
+        onSuccess={() => void fetchData()}
       />
       </div>
 
@@ -964,7 +1010,7 @@ const BuyerProfile = () => {
         onClose={() => setIsAddDocModalOpen(false)}
         buyerId={id!}
         buyerName={`${buyer.first_name} ${buyer.last_name}`}
-        onSuccess={fetchData}
+        onSuccess={() => setDetailRevision((value) => value + 1)}
       />      {/* Simplified Print-only Statement - Vertical Clean Layout */}
       <div className="hidden print:block bg-white text-secondary-900 p-0 min-h-screen font-sans">
         <div className="p-16 space-y-16">
@@ -1029,7 +1075,7 @@ const BuyerProfile = () => {
                         </tr>
                     </thead>
                     <tbody className="text-sm">
-                        {displayLedger.filter(e => e.is_verified).map((entry, idx) => (
+                        {filteredLedger.filter(e => e.is_verified).map((entry, idx) => (
                             <tr key={idx} className="border-b border-secondary-50">
                                 <td className="py-6 text-secondary-500 font-medium">{new Date(entry.effective_date).toLocaleDateString()}</td>
                                 <td className="py-6 font-bold text-secondary-900 uppercase tracking-tight">

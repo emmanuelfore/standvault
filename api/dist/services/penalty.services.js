@@ -17,16 +17,20 @@ class PenaltyService {
         if (!buyer || !buyer.config)
             return null;
         const balance = await schedule_services_1.ScheduleService.getBalance(buyerId);
+        if (!balance.arrearsAmount.greaterThan(0)) {
+            return { status: 'NO_PENALTY_APPLICABLE' };
+        }
         const now = new Date();
-        // Assuming 5 days grace period
         const gracePeriodMs = 5 * 24 * 60 * 60 * 1000;
         let hasOverduePastGrace = false;
         let periodOverdue = 0;
         for (const period of schedule.periods) {
+            if (period.status === 'PAID')
+                continue;
             if (period.due_date > now)
                 continue;
             const graceEnd = new Date(period.due_date.getTime() + gracePeriodMs);
-            if (now > graceEnd && balance.arrearsAmount.greaterThan(0)) {
+            if (now > graceEnd) {
                 hasOverduePastGrace = true;
                 periodOverdue = period.period_number;
                 break;
@@ -35,9 +39,20 @@ class PenaltyService {
         if (!hasOverduePastGrace) {
             return { status: 'NO_PENALTY_APPLICABLE' };
         }
+        if (typeof db_1.prisma.penalty_calculations.findFirst === 'function') {
+            const existing = await db_1.prisma.penalty_calculations.findFirst({
+                where: {
+                    buyer_id: buyerId,
+                    period_overdue: periodOverdue,
+                    status: { in: ['PENDING_REVIEW', 'APPROVED'] },
+                },
+            });
+            if (existing) {
+                return existing;
+            }
+        }
         const penaltyRate = new Decimal(buyer.config.penalty_rate).div(100);
         const penaltyAmount = balance.arrearsAmount.mul(penaltyRate);
-        // Create a pending review calculation in penalty_calculations
         const calculation = await db_1.prisma.penalty_calculations.create({
             data: {
                 buyer_id: buyerId,
@@ -49,16 +64,34 @@ class PenaltyService {
         });
         return calculation;
     }
-    static async approvePenalty(calculationId, userId) {
+    static async approvePenalty(calculationId, userId, buyerId) {
         return await db_1.prisma.$transaction(async (tx) => {
-            const calc = await tx.penalty_calculations.findUnique({ where: { id: calculationId } });
-            if (!calc || calc.status !== 'PENDING_REVIEW') {
+            const filter = {
+                id: calculationId,
+                ...(buyerId ? { buyer_id: buyerId } : {}),
+            };
+            const calc = await tx.penalty_calculations.findUnique({ where: filter });
+            if (!calc) {
                 throw { status: 404, message: 'Pending penalty calculation not found' };
             }
-            await tx.penalty_calculations.update({
-                where: { id: calculationId },
-                data: { status: 'APPROVED' }
-            });
+            if (calc.status !== 'PENDING_REVIEW') {
+                throw { status: 409, message: 'This penalty calculation has already been reviewed.' };
+            }
+            if (typeof tx.penalty_calculations.updateMany === 'function') {
+                const claimed = await tx.penalty_calculations.updateMany({
+                    where: { ...filter, status: 'PENDING_REVIEW' },
+                    data: { status: 'APPROVED' }
+                });
+                if (claimed.count === 0) {
+                    throw { status: 409, message: 'This penalty calculation has already been reviewed.' };
+                }
+            }
+            else {
+                await tx.penalty_calculations.update({
+                    where: filter,
+                    data: { status: 'APPROVED' }
+                });
+            }
             return await tx.ledger_entries.create({
                 data: {
                     buyer_id: calc.buyer_id,

@@ -5,12 +5,14 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fc from 'fast-check';
-import { requireBuyerIsolation, requireProjectIsolation, preventBuyerFinancialMutation, requireRole } from '../middlewares/rbac';
+import { requireBuyerIsolation, requireProjectIsolation, preventBuyerFinancialMutation, requireRole, requireProofProjectAccess, requireDocumentProjectAccess } from '../middlewares/rbac';
 import { prisma } from '../db';
 
 vi.mock('../db', () => ({
   prisma: {
-    buyers: { findUnique: vi.fn() },
+    buyers: { findFirst: vi.fn() },
+    pop_submissions: { findFirst: vi.fn() },
+    documents: { findFirst: vi.fn() },
     project_admin_assignments: { findUnique: vi.fn() },
     audit_log: { create: vi.fn() }
   }
@@ -40,7 +42,7 @@ describe('RBAC Middleware Property Tests', () => {
         fc.boolean(), // Is same buyer?
         async (role, userId, requestedBuyerId, hasParam, isSame) => {
           const req: any = {
-            user: { role, userId },
+            user: { role, userId, buyerId: isSame ? requestedBuyerId : null },
             params: hasParam ? { buyer_id: requestedBuyerId } : {},
             body: {},
             originalUrl: '/test'
@@ -48,12 +50,14 @@ describe('RBAC Middleware Property Tests', () => {
           const res = mockResponse();
           const next = mockNext();
 
-          const dbBuyerId = isSame ? requestedBuyerId : 'different-buyer-id';
-          vi.mocked(prisma.buyers.findUnique).mockResolvedValue({ id: dbBuyerId } as any);
+          vi.mocked(prisma.buyers.findFirst).mockResolvedValue(isSame ? { id: requestedBuyerId } as any : null);
 
           await requireBuyerIsolation(req, res, next);
 
-          if (role !== 'BUYER' || !hasParam || isSame) {
+          if (!hasParam) {
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(next).not.toHaveBeenCalled();
+          } else if (role === 'SYSTEM_ADMIN' || isSame) {
             expect(next).toHaveBeenCalled();
             expect(res.status).not.toHaveBeenCalled();
           } else {
@@ -91,7 +95,13 @@ describe('RBAC Middleware Property Tests', () => {
 
           await requireProjectIsolation(req, res, next);
 
-          if (role === 'SYSTEM_ADMIN' || !hasParam) {
+          if (!hasParam) {
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(next).not.toHaveBeenCalled();
+          } else if (role === 'BUYER') {
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(next).not.toHaveBeenCalled();
+          } else if (role === 'SYSTEM_ADMIN') {
             expect(next).toHaveBeenCalled();
             expect(res.status).not.toHaveBeenCalled();
           } else if (role === 'PROJECT_ADMIN') {
@@ -107,6 +117,40 @@ describe('RBAC Middleware Property Tests', () => {
       ),
       { numRuns: 100 }
     );
+  });
+
+  it('uses the target buyer’s project assignment for admin requests', async () => {
+    const req: any = { user: { role: 'PROJECT_ADMIN', userId: 'admin' }, params: { buyer_id: 'buyer-b' } };
+    vi.mocked(prisma.buyers.findFirst).mockResolvedValueOnce(null);
+    const res = mockResponse();
+    const next = mockNext();
+    await requireBuyerIsolation(req, res, next);
+    expect(prisma.buyers.findFirst).toHaveBeenCalledWith({
+      where: { id: 'buyer-b', stand: { project: { admins: { some: { user_id: 'admin' } } } } },
+      select: { id: true },
+    });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [requireProofProjectAccess, prisma.pop_submissions.findFirst, { submission_id: 'asset' }],
+    [requireDocumentProjectAccess, prisma.documents.findFirst, { doc_id: 'asset' }],
+  ] as const)('checks the project of proofs and documents', async (middleware, lookup, params) => {
+    const req: any = { user: { role: 'PROJECT_ADMIN', userId: 'admin' }, params };
+    const next = mockNext();
+    const res = mockResponse();
+    vi.mocked(lookup).mockResolvedValueOnce(null);
+    await middleware(req, res, next);
+    expect(lookup).toHaveBeenCalledWith({
+      where: { id: 'asset', buyer: { stand: { project: { admins: { some: { user_id: 'admin' } } } } } },
+      select: { id: true },
+    });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+    vi.mocked(lookup).mockResolvedValueOnce({ id: 'asset' } as any);
+    await middleware(req, mockResponse(), next);
+    expect(next).toHaveBeenCalledOnce();
   });
 
   it('Property 6: Buyer cannot mutate financial records', async () => {

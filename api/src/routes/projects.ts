@@ -11,11 +11,45 @@ import { LedgerService } from '../services/ledger.services';
 import { ReconciliationService } from '../services/reconciliation.services';
 import { NotificationService } from '../services/notification.services';
 import { ReportService } from '../services/report.services';
+import { unlink } from 'node:fs/promises';
+import { getUploadedFileUrl, uploadProofFile } from './upload';
+import { validateStoredProof } from '../lib/proof-files';
+import { prisma } from '../db';
 
 const router = Router();
 
 // Protect all project routes
 router.use(authMiddleware);
+router.use('/:id', requireProjectIsolation);
+
+router.get('/:id/action-counts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+  const buyer = { stand: { project_id: req.params.id } };
+  try {
+    const [pendingProofs, missingProofs] = await Promise.all([
+      prisma.pop_submissions.count({ where: { buyer, status: 'PENDING' } }),
+      prisma.ledger_entries.count({ where: { buyer, entry_type: 'PAYMENT', pop_submissions: { none: {} } } }),
+    ]);
+    res.json({ pendingProofs, missingProofs });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/:id/payments/:entry_id/proof', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), uploadProofFile, async (req: any, res, next) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+  try {
+    const url = getUploadedFileUrl(req, req.file.filename);
+    await validateStoredProof(url);
+    const proof = await LedgerService.attachPaymentProof(
+      req.params.id, req.params.entry_id, url, req.user.userId
+    );
+    res.status(201).json(proof);
+  } catch (err) {
+    await unlink(req.file.path).catch((error) => console.error('Could not remove unattached upload', error));
+    next(err);
+  }
+});
 
 router.get('/', async (req: any, res, next) => {
   try {
@@ -26,12 +60,22 @@ router.get('/', async (req: any, res, next) => {
   }
 });
 
+const isoCurrencySchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .refine((v) => /^[A-Z]{3}$/.test(v), 'Currency must be a 3-letter ISO code (e.g. USD, ZAR).');
+
+const validDateParam = z
+  .string()
+  .refine((val) => !Number.isNaN(new Date(val).getTime()), 'Invalid date value.');
+
 router.post('/', requireRole(['SYSTEM_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
-      name: z.string(),
+      name: z.string().trim().min(1),
       config: z.object({
-        currency: z.string(),
+        currency: isoCurrencySchema,
         deposit_pct: z.number().min(0).max(100),
         deposit_amount: z.number().min(0).optional(),
         deposit_type: z.enum(['PERCENTAGE', 'FIXED']).optional(),
@@ -48,7 +92,7 @@ router.post('/', requireRole(['SYSTEM_ADMIN']), async (req, res, next) => {
   }
 });
 
-router.get('/:id', requireProjectIsolation, async (req, res, next) => {
+router.get('/:id', async (req, res, next) => {
   try {
     const project = await ProjectService.getProject(req.params.id);
     if (!project) return next({ status: 404, message: 'Not found' });
@@ -61,7 +105,7 @@ router.get('/:id', requireProjectIsolation, async (req, res, next) => {
 router.patch('/:id/config', requireRole(['SYSTEM_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
-      currency: z.string().optional(),
+      currency: isoCurrencySchema.optional(),
       deposit_pct: z.number().min(0).max(100).optional(),
       deposit_amount: z.number().min(0).optional(),
       deposit_type: z.enum(['PERCENTAGE', 'FIXED']).optional(),
@@ -88,7 +132,7 @@ router.post('/:id/admins', requireRole(['SYSTEM_ADMIN']), async (req, res, next)
   }
 });
 
-router.get('/:id/stands', requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/stands', async (req, res, next) => {
   try {
     const schema = z.object({ status: z.nativeEnum(StandStatus).optional() });
     const parsed = schema.parse(req.query);
@@ -99,7 +143,7 @@ router.get('/:id/stands', requireProjectIsolation, async (req, res, next) => {
   }
 });
 
-router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       stand_number: z.string(),
@@ -115,7 +159,7 @@ router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requi
   }
 });
 
-router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.array(z.object({
       stand_number: z.string(),
@@ -131,7 +175,7 @@ router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), 
   }
 });
 
-router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({ status: z.nativeEnum(StandStatus) });
     const parsed = schema.parse(req.body);
@@ -143,7 +187,7 @@ router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMI
   }
 });
 
-router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       stand_id: z.string(),
@@ -162,7 +206,7 @@ router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requi
   }
 });
 
-router.get('/:id/buyers', requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/buyers', async (req, res, next) => {
   try {
     const schema = z.object({
       name: z.string().optional(),
@@ -178,7 +222,7 @@ router.get('/:id/buyers', requireProjectIsolation, async (req, res, next) => {
   }
 });
 
-router.get('/:id/buyer-accounts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/buyer-accounts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const accounts = await BuyerService.listBuyerAccounts(req.params.id);
     res.json(accounts);
@@ -187,16 +231,16 @@ router.get('/:id/buyer-accounts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.post('/:id/buyer-accounts/:buyer_id/send-access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.post('/:id/buyer-accounts/:buyer_id/send-access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
-    const result = await BuyerService.sendBuyerAccessEmail(req.params.buyer_id);
+    const result = await BuyerService.sendBuyerAccessEmail(req.params.id, req.params.buyer_id);
     res.json(result);
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/:id/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       name: z.string().optional(),
@@ -213,7 +257,7 @@ router.get('/:id/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requ
   }
 });
 
-router.get('/:id/fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       name: z.string().optional(),
@@ -229,7 +273,7 @@ router.get('/:id/fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireP
   }
 });
 
-router.get('/:id/pop/queue', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/pop/queue', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const queue = await PopService.listQueue(req.params.id);
     res.json(queue);
@@ -238,11 +282,12 @@ router.get('/:id/pop/queue', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), req
   }
 });
 
-router.get('/:id/audit-logs', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/audit-logs', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       action: z.string().optional(),
       entity_type: z.string().optional(),
+      entity_id: z.string().optional(),
       user_id: z.string().optional()
     });
     const parsed = schema.parse(req.query);
@@ -253,7 +298,7 @@ router.get('/:id/audit-logs', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), re
   }
 });
 
-router.post('/:id/bulk-fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req: any, res, next) => {
+router.post('/:id/bulk-fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
   try {
     const schema = z.object({
       amount: z.number().positive(),
@@ -268,7 +313,7 @@ router.post('/:id/bulk-fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), re
   }
 });
 
-router.get('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const periods = await ReconciliationService.listPeriods(req.params.id);
     res.json(periods);
@@ -277,7 +322,7 @@ router.get('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
       start_date: z.string(),
@@ -291,16 +336,16 @@ router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']
   }
 });
 
-router.post('/:id/reconciliation/:period_id/close', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req: any, res, next) => {
+router.post('/:id/reconciliation/:period_id/close', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
   try {
-    const period = await ReconciliationService.closePeriod(req.params.period_id, req.user.userId);
+    const period = await ReconciliationService.closePeriod(req.params.period_id, req.user.userId, req.params.id);
     res.json(period);
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const announcements = await NotificationService.getProjectAnnouncements(req.params.id);
     res.json(announcements);
@@ -309,7 +354,7 @@ router.get('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']),
   }
 });
 
-router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req: any, res, next) => {
+router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
   try {
     const schema = z.object({
       title: z.string().min(1),
@@ -324,16 +369,7 @@ router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.get('/:id/reports/:type', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
-  try {
-    const format = req.query.format as string || 'json';
-    await ReportService.generateReport(req.params.type, req.params.id, format, res, req.query);
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const format = req.query.format as string || 'xlsx';
     await ReportService.generateCustomReport(req.params.id, req.query, format, res);
@@ -342,11 +378,20 @@ router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.get('/:id/dashboard', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectIsolation, async (req, res, next) => {
+router.get('/:id/reports/:type', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+  try {
+    const format = req.query.format as string || 'json';
+    await ReportService.generateReport(req.params.type, req.params.id, format, res, req.query);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/dashboard', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
-      start_date: z.string().optional(),
-      end_date: z.string().optional()
+      start_date: validDateParam.optional(),
+      end_date: validDateParam.optional()
     });
     const parsed = schema.parse(req.query);
     const data = await ProjectService.getDashboardData(req.params.id, {

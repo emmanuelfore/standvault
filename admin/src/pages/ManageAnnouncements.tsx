@@ -33,7 +33,11 @@ const ManageAnnouncements = () => {
   const [priority, setPriority] = useState<'LOW' | 'NORMAL' | 'HIGH'>('NORMAL');
 
   const fetchAnnouncements = async () => {
-    if (!selectedProject) return;
+    if (!selectedProject) {
+      setAnnouncements([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       // announcements logic currently mixes with notifications table. 
@@ -93,6 +97,20 @@ const ManageAnnouncements = () => {
       setModalLoading(false);
     }
   };
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col gap-8">
+        <div>
+          <h1 className="text-3xl font-bold">Project Announcements</h1>
+          <p className="text-secondary-400 mt-1">Broadcast important updates and notices to all project purchasers.</p>
+        </div>
+        <div className="glass rounded-3xl p-12 text-center border border-white/10">
+          <p className="text-lg font-bold">Select a project from the top bar to continue.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">

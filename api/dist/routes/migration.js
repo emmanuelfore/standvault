@@ -18,7 +18,7 @@ const upload = (0, multer_1.default)({
         const looksXlsx = name.endsWith('.xlsx') ||
             mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
         if (!looksXlsx) {
-            return cb(new Error('Only .xlsx migration workbooks are accepted.'));
+            return cb(Object.assign(new Error('Only .xlsx migration workbooks are accepted.'), { status: 400 }));
         }
         cb(null, true);
     }
@@ -38,7 +38,7 @@ router.get('/template', (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename="migration_template.xlsx"');
     res.send(buffer);
 });
-router.post('/validate', async (req, res, next) => {
+router.post('/validate', rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
         const parsed = importSchema.parse(req.body);
         const report = await migration_services_1.MigrationService.validateStructuredImport(parsed);
@@ -48,7 +48,7 @@ router.post('/validate', async (req, res, next) => {
         next(err);
     }
 });
-router.post('/upload', upload.single('file'), async (req, res, next) => {
+router.post('/upload', upload.single('file'), rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -68,10 +68,11 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
         next(err);
     }
 });
-router.post('/commit', async (req, res, next) => {
+const httpUrlSchema = zod_1.z.url({ protocol: /^https?$/ });
+router.post('/commit', rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
         const schema = importSchema.extend({
-            invite_base_url: zod_1.z.string().url().optional()
+            invite_base_url: httpUrlSchema.optional()
         });
         const parsed = schema.parse(req.body);
         const result = await migration_services_1.MigrationService.commitStructuredImport(parsed, req.user.userId, {
@@ -83,7 +84,7 @@ router.post('/commit', async (req, res, next) => {
         next(err);
     }
 });
-router.post('/commit-upload', upload.single('file'), async (req, res, next) => {
+router.post('/commit-upload', upload.single('file'), rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -94,9 +95,9 @@ router.post('/commit-upload', upload.single('file'), async (req, res, next) => {
             return res.status(400).json({ error: 'project_id is required' });
         }
         if (rawInviteBaseUrl !== undefined) {
-            const urlCheck = zod_1.z.string().url().safeParse(rawInviteBaseUrl);
+            const urlCheck = httpUrlSchema.safeParse(rawInviteBaseUrl);
             if (!urlCheck.success) {
-                return res.status(400).json({ error: 'invite_base_url must be a valid URL' });
+                return res.status(400).json({ error: 'invite_base_url must be a valid HTTP(S) URL' });
             }
         }
         const inviteBaseUrl = rawInviteBaseUrl;
@@ -113,12 +114,12 @@ router.post('/commit-upload', upload.single('file'), async (req, res, next) => {
         next(err);
     }
 });
-router.post('/invitations', async (req, res, next) => {
+router.post('/invitations', rbac_1.requireProjectIsolation, async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             project_id: zod_1.z.string(),
             emails: zod_1.z.array(zod_1.z.string().email()).min(1),
-            invite_base_url: zod_1.z.string().url()
+            invite_base_url: httpUrlSchema
         });
         const parsed = schema.parse(req.body);
         const result = await migration_services_1.MigrationService.createInvitationLinks(parsed.project_id, parsed.emails, parsed.invite_base_url);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, ArrowDownCircle, CheckCircle2, Clock, Zap } from 'lucide-react';
 import api from '../lib/api';
+import { computeVerifiedFeePaid, isFeeEntry } from '../lib/ledgerMath';
 import { useAuth } from '../contexts/AuthContext';
 import { cn } from '../lib/utils';
 import { EmptyState, money, ScreenHeader, Spinner } from '../components/MobileUI';
@@ -23,16 +24,16 @@ const AdditionalCharges = () => {
       setLoading(false);
       return;
     }
+    let mounted = true;
     const load = async () => {
       try {
         const response = await api.get(`/buyers/${buyerId}/ledger`);
+        if (!mounted) return;
         const entries = Array.isArray(response.data) ? response.data : [];
-        const fees = entries.filter((entry: any) => ['FEE', 'PENALTY', 'CHARGE'].includes(entry.entry_type));
+        const fees = entries.filter(isFeeEntry);
         setCharges(
           fees.map((fee: any) => {
-            const paid = entries
-              .filter((payment: any) => payment.entry_type === 'PAYMENT' && payment.allocation_target_id === fee.id)
-              .reduce((sum: number, payment: any) => sum + Number(payment.amount || 0), 0);
+            const paid = computeVerifiedFeePaid(entries, fee.id);
             const amount = Number(fee.amount || 0);
             const remaining = Math.max(0, amount - paid);
             let status = remaining === 0 ? 'SETTLED' : paid > 0 ? 'PARTIAL' : 'OUTSTANDING';
@@ -51,12 +52,16 @@ const AdditionalCharges = () => {
         );
         setError('');
       } catch (err: any) {
+        if (!mounted) return;
         setError(err.response?.data?.error || err.message || 'Unable to load charges.');
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     };
     load();
+    return () => {
+      mounted = false;
+    };
   }, [buyerId]);
 
   const totalSurcharges = charges.reduce((sum, charge) => sum + charge.amount, 0);

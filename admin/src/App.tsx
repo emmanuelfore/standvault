@@ -1,35 +1,41 @@
+import { lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import BuyerList from './pages/BuyerList';
-import BuyerProfile from './pages/BuyerProfile';
-import Payments from './pages/Payments';
-import AdditionalFees from './pages/AdditionalFees';
-import PopQueue from './pages/PopQueue';
-import StandManagement from './pages/StandManagement';
 import Login from './pages/Login';
 import LandingPage from './pages/LandingPage';
 import Signup from './pages/Signup';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { RoleRoute } from './components/RoleRoute';
-import HomeRoute from './components/HomeRoute';
 
-import ProjectManagement from './pages/ProjectManagement';
-import Reports from './pages/Reports';
-import Settings from './pages/Settings';
-import MigrationImports from './pages/MigrationImports';
-import BuyerAccounts from './pages/BuyerAccounts';
-import PurchaserPayments from './pages/PurchaserPayments';
-import PurchaserPaymentPlan from './pages/PurchaserPaymentPlan';
-import PurchaserFees from './pages/PurchaserFees';
-import PurchaserDocuments from './pages/PurchaserDocuments';
-import PurchaserAnnouncements from './pages/PurchaserAnnouncements';
-import PurchaserPopUpload from './pages/PurchaserPopUpload';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import SetPassword from './pages/SetPassword';
-import ManageAnnouncements from './pages/ManageAnnouncements';
+
+const BuyerList = lazy(() => import('./pages/BuyerList'));
+const BuyerProfile = lazy(() => import('./pages/BuyerProfile'));
+const Payments = lazy(() => import('./pages/Payments'));
+const AdditionalFees = lazy(() => import('./pages/AdditionalFees'));
+const PopQueue = lazy(() => import('./pages/PopQueue'));
+const StandManagement = lazy(() => import('./pages/StandManagement'));
+const ProjectManagement = lazy(() => import('./pages/ProjectManagement'));
+const Reports = lazy(() => import('./pages/Reports'));
+const Settings = lazy(() => import('./pages/Settings'));
+const AdminUsers = lazy(() => import('./pages/AdminUsers'));
+const OwnerDashboard = lazy(() => import('./pages/OwnerDashboard'));
+const MigrationImports = lazy(() => import('./pages/MigrationImports'));
+const BuyerAccounts = lazy(() => import('./pages/BuyerAccounts'));
+const PurchaserPayments = lazy(() => import('./pages/PurchaserPayments'));
+const PurchaserPaymentPlan = lazy(() => import('./pages/PurchaserPaymentPlan'));
+const PurchaserFees = lazy(() => import('./pages/PurchaserFees'));
+const PurchaserDocuments = lazy(() => import('./pages/PurchaserDocuments'));
+const PurchaserAnnouncements = lazy(() => import('./pages/PurchaserAnnouncements'));
+const PurchaserPopUpload = lazy(() => import('./pages/PurchaserPopUpload'));
+const ManageAnnouncements = lazy(() => import('./pages/ManageAnnouncements'));
+const HomeRoute = lazy(() => import('./components/HomeRoute'));
 
 function App() {
+  if (window.location.pathname === '/') return <LandingPage />;
+
   return (
     <Router basename="/admin">
       <Routes>
@@ -42,6 +48,11 @@ function App() {
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
             <Route path="/app" element={<HomeRoute />} />
+
+            <Route element={<RoleRoute allowedRoles={['SYSTEM_ADMIN']} />}>
+              <Route path="/owner" element={<OwnerDashboard />} />
+              <Route path="/settings/admin-users" element={<AdminUsers />} />
+            </Route>
 
             <Route element={<RoleRoute allowedRoles={['SYSTEM_ADMIN', 'PROJECT_ADMIN']} />}>
               <Route path="/buyers" element={<BuyerList />} />

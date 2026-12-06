@@ -101,7 +101,19 @@ class ProjectService {
         return await db_1.prisma.stands.findMany({ where });
     }
     static async updateStand(projectId, standId, status) {
-        // Validates enum automatically via Prisma types, but explicitly in schema as well
+        const existing = await db_1.prisma.stands.findFirst({
+            where: { id: standId, project_id: projectId },
+            include: { buyers: { select: { id: true }, take: 1 } }
+        });
+        if (!existing) {
+            throw { status: 404, message: 'Stand not found in this project.' };
+        }
+        if (status === client_1.StandStatus.AVAILABLE && (existing.status === client_1.StandStatus.ALLOCATED || existing.buyers.length > 0)) {
+            throw {
+                status: 409,
+                message: 'Cannot release an allocated stand back to AVAILABLE while a buyer is assigned to it.'
+            };
+        }
         return await db_1.prisma.stands.update({
             where: { id: standId, project_id: projectId },
             data: { status }
@@ -121,14 +133,20 @@ class ProjectService {
     static async listProjects(userId, role) {
         if (role === 'SYSTEM_ADMIN') {
             return await db_1.prisma.projects.findMany({
-                include: { configs: { orderBy: { version: 'desc' }, take: 1 } }
+                include: {
+                    configs: { orderBy: { version: 'desc' }, take: 1 },
+                    _count: { select: { stands: true } }
+                }
             });
         }
         const assignments = await db_1.prisma.project_admin_assignments.findMany({
             where: { user_id: userId },
             include: {
                 project: {
-                    include: { configs: { orderBy: { version: 'desc' }, take: 1 } }
+                    include: {
+                        configs: { orderBy: { version: 'desc' }, take: 1 },
+                        _count: { select: { stands: true } }
+                    }
                 }
             }
         });
@@ -168,7 +186,8 @@ class ProjectService {
                 last_name: true,
                 created_at: true,
                 stand: { select: { size_sqm: true, price_per_sqm: true } },
-                config: { select: { deposit_pct: true } },
+                deposit_amount: true,
+                config: { select: { deposit_pct: true, deposit_type: true, deposit_amount: true } },
                 schedules: {
                     where: { status: 'ACTIVE' },
                     select: {
@@ -203,13 +222,8 @@ class ProjectService {
         let prevReversalsSum = 0;
         let prevChargesAgg = 0;
         let prevBuyers = 0;
-        const startOfMonth = new Date();
-        startOfMonth.setDate(1);
-        startOfMonth.setHours(0, 0, 0, 0);
-        const endOfMonth = new Date();
-        endOfMonth.setMonth(endOfMonth.getMonth() + 1);
-        endOfMonth.setDate(0);
-        endOfMonth.setHours(23, 59, 59, 999);
+        const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1, 0, 0, 0, 0);
+        const endOfMonth = new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() + 1, 0, 23, 59, 59, 999);
         const periodStart = currentStart || startOfMonth;
         const periodEnd = currentEnd || endOfMonth;
         const comparisonStart = previousStart || new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() - 1, 1);
@@ -220,20 +234,23 @@ class ProjectService {
         const monthlyCollectionsMap = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
         const recentActivityPool = [];
         const monthBoundaries = Array.from({ length: 6 }, (_, i) => {
-            const d = new Date();
-            d.setMonth(d.getMonth() - i);
-            return {
-                mStart: new Date(d.getFullYear(), d.getMonth(), 1),
-                mEnd: new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999)
-            };
+            const mStart = new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() - i, 1, 0, 0, 0, 0);
+            const mEnd = new Date(mStart.getFullYear(), mStart.getMonth() + 1, 0, 23, 59, 59, 999);
+            return { mStart, mEnd };
         });
         // 3. Process EVERYTHING in-memory in one highly optimised loop
+        let cumulativePaymentsBeforePeriod = 0;
+        let cumulativeChargesBeforePeriod = 0;
         for (const b of buyersWithStands) {
             if (b.created_at >= comparisonStart && b.created_at <= comparisonEnd)
                 prevBuyers++;
             const standPrincipal = Number(b.stand?.size_sqm || 0) * Number(b.stand?.price_per_sqm || 0);
             totalStandValue += standPrincipal;
-            const depositAmount = standPrincipal * (Number(b.config?.deposit_pct || 0) / 100);
+            const depositAmount = b.deposit_amount !== null && b.deposit_amount !== undefined
+                ? Number(b.deposit_amount)
+                : b.config?.deposit_type === 'FIXED' && b.config?.deposit_amount !== null && b.config?.deposit_amount !== undefined
+                    ? Number(b.config.deposit_amount)
+                    : standPrincipal * (Number(b.config?.deposit_pct || 0) / 100);
             // Schedule Data processing
             let expectedByNow = depositAmount;
             let perPeriod = 0;
@@ -280,6 +297,8 @@ class ProjectService {
                         monthPaymentsSum += amt;
                     if (eDate >= comparisonStart && eDate <= comparisonEnd)
                         prevPaymentsSum += amt;
+                    if (eDate <= comparisonEnd)
+                        cumulativePaymentsBeforePeriod += amt;
                     // Historic 6-month array mapping using pre-calculated boundaries
                     for (let i = 5; i >= 0; i--) {
                         if (eDate >= monthBoundaries[i].mStart && eDate <= monthBoundaries[i].mEnd) {
@@ -295,11 +314,20 @@ class ProjectService {
                         monthReversalsSum += amt;
                     if (eDate >= comparisonStart && eDate <= comparisonEnd)
                         prevReversalsSum += amt;
+                    if (eDate <= comparisonEnd)
+                        cumulativePaymentsBeforePeriod -= amt;
+                    for (let i = 5; i >= 0; i--) {
+                        if (eDate >= monthBoundaries[i].mStart && eDate <= monthBoundaries[i].mEnd) {
+                            monthlyCollectionsMap[i] -= amt;
+                        }
+                    }
                 }
                 else if (entry.entry_type === 'FEE' || entry.entry_type === 'PENALTY' || entry.entry_type === 'CHARGE') {
                     totalFeesAndPenalties += amt;
                     if (cDate >= comparisonStart && cDate <= comparisonEnd)
                         prevChargesAgg += amt;
+                    if (cDate <= comparisonEnd)
+                        cumulativeChargesBeforePeriod += amt;
                 }
             }
             // Calculate Aged Debt for this buyer
@@ -324,22 +352,20 @@ class ProjectService {
         const totalContractValue = totalStandValue + totalInterest;
         monthlyCollected = periodNetPayments;
         const collectionProgress = monthlyTarget === 0 ? 100 : Math.min(100, Math.round((monthlyCollected / monthlyTarget) * 100));
-        // Calculate trends
+        // Calculate trends (compare period-to-period consistently)
         const prevPayments = prevPaymentsSum - prevReversalsSum;
-        const paymentTrend = prevPayments === 0 ? 0 : Math.round(((currentCollected - prevPayments) / prevPayments) * 100);
+        const paymentTrend = prevPayments === 0 ? 0 : Math.round(((periodNetPayments - prevPayments) / prevPayments) * 100);
         const buyerTrend = prevBuyers === 0 ? 0 : Math.round(((totalBuyers - prevBuyers) / prevBuyers) * 100);
-        const prevOutstandingValue = (totalStandValue + totalInterest + prevChargesAgg) - prevPayments;
+        const prevOutstandingValue = Math.max(0, (totalStandValue + totalInterest + cumulativeChargesBeforePeriod) - cumulativePaymentsBeforePeriod);
         const currentOutstanding = (totalContractValue + totalFeesAndPenalties) - netPayments;
         const outstandingTrend = prevOutstandingValue === 0 ? 0 : Math.round(((currentOutstanding - prevOutstandingValue) / prevOutstandingValue) * 100);
-        // Dynamic Chart Data: Monthly Collections Compilation
+        // Dynamic Chart Data: Monthly Collections Compilation (using rollover-safe monthBoundaries)
         const monthlyCollections = [];
         for (let i = 5; i >= 0; i--) {
-            const d = new Date();
-            d.setMonth(d.getMonth() - i);
-            const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
+            const { mStart } = monthBoundaries[i];
             monthlyCollections.push({
                 name: mStart.toLocaleString('default', { month: 'short' }),
-                amount: monthlyCollectionsMap[i]
+                amount: Math.max(0, monthlyCollectionsMap[i])
             });
         }
         // Pending PoP Trend & Recent Pops

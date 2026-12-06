@@ -45,6 +45,11 @@ const SetPassword = () => {
       return;
     }
 
+    if (new TextEncoder().encode(password).length > 72) {
+      setError('Use a password that fits within 72 UTF-8 bytes.');
+      return;
+    }
+
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
@@ -66,11 +71,11 @@ const SetPassword = () => {
 
   return (
     <div className="flex min-h-screen justify-center bg-[#f8fafc] p-6">
-      <div className="w-full max-w-[430px] rounded-3xl bg-white p-6 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
+      <div className="w-full max-w-[430px] rounded-3xl bg-white p-6 text-slate-900 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
         <div className="mb-8">
           <p className="text-[10px] font-black uppercase tracking-[0.24em] text-slate-500">StandVault</p>
-          <h1 className="text-3xl font-black mt-3">Set Portal Password</h1>
-          <p className="text-slate-500 text-sm mt-2">Create a password to activate your purchaser portal account.</p>
+          <h1 className="mt-3 text-3xl font-black text-slate-900">Set Portal Password</h1>
+          <p className="mt-2 text-sm text-slate-600">Create a password to activate your purchaser portal account.</p>
         </div>
 
         {success ? (
