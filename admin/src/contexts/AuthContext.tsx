@@ -1,12 +1,21 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import api from '../lib/api';
 import { supabase } from '../lib/supabase';
+import type { ProjectRoleType } from '../lib/permissions';
 
-interface User {
+export interface UserProjectAssignment {
+  projectId: string;
+  projectName: string;
+  role: ProjectRoleType;
+}
+
+export interface User {
   id: string;
   email: string;
   role: string;
   buyerId?: string | null;
+  isActive?: boolean;
+  projectAssignments?: UserProjectAssignment[];
 }
 
 interface AuthContextType {
@@ -36,6 +45,8 @@ const normalizeUser = (raw: any): User | null => {
     email: raw.email ?? '',
     role: raw.role ?? '',
     buyerId: raw.buyerId ?? raw.buyer_id ?? null,
+    isActive: typeof raw.isActive === 'boolean' ? raw.isActive : typeof raw.is_active === 'boolean' ? raw.is_active : true,
+    projectAssignments: Array.isArray(raw.projectAssignments) ? raw.projectAssignments : undefined,
   };
 };
 

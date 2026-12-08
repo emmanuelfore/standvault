@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { ProjectService } from '../services/project.services';
 import { z } from 'zod';
 import { authMiddleware } from '../middlewares/auth';
-import { requireRole, requireProjectIsolation } from '../middlewares/rbac';
-import { StandStatus, PaymentStatus } from '@prisma/client';
+import { requireRole, requireProjectIsolation, requireProjectPermission } from '../middlewares/rbac';
+import { StandStatus, PaymentStatus, ProjectRole } from '@prisma/client';
+import { supabaseAdmin } from '../lib/supabase';
+import { AuthService } from '../services/auth.services';
 import { BuyerService } from '../services/buyer.services';
 import { PopService } from '../services/pop.services';
 import { AuditService } from '../services/audit.services';
@@ -35,7 +37,7 @@ router.get('/:id/action-counts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']),
   }
 });
 
-router.post('/:id/payments/:entry_id/proof', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), uploadProofFile, async (req: any, res, next) => {
+router.post('/:id/payments/:entry_id/proof', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('payments:record'), uploadProofFile, async (req: any, res, next) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   try {
@@ -143,7 +145,7 @@ router.get('/:id/stands', async (req, res, next) => {
   }
 });
 
-router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('stands:create'), async (req, res, next) => {
   try {
     const schema = z.object({
       stand_number: z.string(),
@@ -159,7 +161,7 @@ router.post('/:id/stands', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async
   }
 });
 
-router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('stands:create'), async (req, res, next) => {
   try {
     const schema = z.array(z.object({
       stand_number: z.string(),
@@ -175,7 +177,7 @@ router.post('/:id/stands/bulk', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), 
   }
 });
 
-router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('stands:status'), async (req, res, next) => {
   try {
     const schema = z.object({ status: z.nativeEnum(StandStatus) });
     const parsed = schema.parse(req.body);
@@ -187,7 +189,7 @@ router.patch('/:id/stands/:stand_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMI
   }
 });
 
-router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:id/buyers', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('buyers:manage'), async (req, res, next) => {
   try {
     const schema = z.object({
       stand_id: z.string(),
@@ -231,7 +233,7 @@ router.get('/:id/buyer-accounts', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.post('/:id/buyer-accounts/:buyer_id/send-access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:id/buyer-accounts/:buyer_id/send-access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('buyers:manage'), async (req, res, next) => {
   try {
     const result = await BuyerService.sendBuyerAccessEmail(req.params.id, req.params.buyer_id);
     res.json(result);
@@ -298,7 +300,7 @@ router.get('/:id/audit-logs', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), as
   }
 });
 
-router.post('/:id/bulk-fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+router.post('/:id/bulk-fees', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('fees:manage'), async (req: any, res, next) => {
   try {
     const schema = z.object({
       amount: z.number().positive(),
@@ -322,7 +324,7 @@ router.get('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('reconciliation:manage'), async (req, res, next) => {
   try {
     const schema = z.object({
       start_date: z.string(),
@@ -336,7 +338,7 @@ router.post('/:id/reconciliation', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']
   }
 });
 
-router.post('/:id/reconciliation/:period_id/close', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+router.post('/:id/reconciliation/:period_id/close', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('reconciliation:manage'), async (req: any, res, next) => {
   try {
     const period = await ReconciliationService.closePeriod(req.params.period_id, req.user.userId, req.params.id);
     res.json(period);
@@ -354,7 +356,7 @@ router.get('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']),
   }
 });
 
-router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req: any, res, next) => {
+router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('announcements:manage'), async (req: any, res, next) => {
   try {
     const schema = z.object({
       title: z.string().min(1),
@@ -369,7 +371,7 @@ router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('reports:export'), async (req, res, next) => {
   try {
     const format = req.query.format as string || 'xlsx';
     await ReportService.generateCustomReport(req.params.id, req.query, format, res);
@@ -378,7 +380,7 @@ router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
-router.get('/:id/reports/:type', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.get('/:id/reports/:type', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('reports:export'), async (req, res, next) => {
   try {
     const format = req.query.format as string || 'json';
     await ReportService.generateReport(req.params.type, req.params.id, format, res, req.query);
@@ -399,6 +401,207 @@ router.get('/:id/dashboard', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), asy
       endDate: parsed.end_date ? new Date(parsed.end_date) : undefined
     });
     res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Project-scoped team management (for PROJECT_OWNER & SYSTEM_ADMIN)
+const projectRoleSchema = z.enum(['PROJECT_OWNER', 'FINANCE', 'SALES', 'VIEWER']);
+
+router.get('/:id/team', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('team:manage'), async (req, res, next) => {
+  try {
+    const assignments = await prisma.project_admin_assignments.findMany({
+      where: { project_id: req.params.id },
+      include: {
+        user: { select: { id: true, email: true, role: true, is_active: true, created_at: true } },
+      },
+      orderBy: { user: { email: 'asc' } },
+    });
+    res.json(assignments.map((a) => ({
+      id: a.user.id,
+      email: a.user.email,
+      systemRole: a.user.role,
+      projectRole: a.role,
+      isActive: a.user.is_active,
+      assignedAt: a.created_at,
+    })));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/team', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('team:manage'), async (req: any, res, next) => {
+  let createdAuthUserId: string | undefined;
+  try {
+    const schema = z.object({
+      email: z.email().transform((e) => e.toLowerCase()),
+      password: z.string().min(12).max(72).refine((v) => Buffer.byteLength(v) <= 72, 'Password must fit within 72 UTF-8 bytes.').optional(),
+      projectRole: projectRoleSchema.default('VIEWER'),
+    });
+    const { email, password, projectRole } = schema.parse(req.body);
+    const projectId = req.params.id;
+
+    const existingUser = await prisma.users.findUnique({ where: { email } });
+    if (existingUser && existingUser.role === 'BUYER') {
+      throw { status: 400, message: 'This email belongs to a buyer account and cannot be added as project staff.' };
+    }
+    if (existingUser && existingUser.role === 'SYSTEM_ADMIN') {
+      throw { status: 400, message: 'System admins already have access to all projects.' };
+    }
+
+    let userId = existingUser?.id;
+
+    if (!existingUser) {
+      if (!password) {
+        throw { status: 400, message: 'Initial password (12+ characters) is required when creating a new team member.' };
+      }
+      const authRes = await supabaseAdmin.auth.admin.createUser({ email, password, email_confirm: true });
+      if (authRes.error || !authRes.data.user) {
+        throw { status: 400, message: authRes.error?.message || 'Could not create sign-in account.' };
+      }
+      createdAuthUserId = authRes.data.user.id;
+    }
+
+    const member = await prisma.$transaction(async (tx) => {
+      let user = existingUser;
+      if (!user) {
+        user = await tx.users.create({
+          data: { email, role: 'PROJECT_ADMIN', is_active: true },
+        });
+      }
+      userId = user.id;
+
+      const existingAssignment = await tx.project_admin_assignments.findUnique({
+        where: { project_id_user_id: { project_id: projectId, user_id: user.id } },
+      });
+      if (existingAssignment) {
+        throw { status: 409, message: 'This user is already assigned to this project.' };
+      }
+
+      const assignment = await tx.project_admin_assignments.create({
+        data: {
+          project_id: projectId,
+          user_id: user.id,
+          role: projectRole as ProjectRole,
+        },
+      });
+
+      await tx.audit_log.create({
+        data: {
+          user_id: req.user.userId,
+          action: 'PROJECT_TEAM_MEMBER_ADDED',
+          entity_type: 'PROJECT',
+          entity_id: projectId,
+          details: { member_user_id: user.id, email: user.email, projectRole },
+        },
+      });
+
+      return {
+        id: user.id,
+        email: user.email,
+        systemRole: user.role,
+        projectRole: assignment.role,
+        isActive: user.is_active,
+        assignedAt: assignment.created_at,
+      };
+    }, { timeout: 20000 });
+
+    createdAuthUserId = undefined;
+    res.status(201).json(member);
+  } catch (err) {
+    if (createdAuthUserId) {
+      await supabaseAdmin.auth.admin.deleteUser(createdAuthUserId).catch(() => {});
+    }
+    next(err);
+  }
+});
+
+router.patch('/:id/team/:user_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('team:manage'), async (req: any, res, next) => {
+  try {
+    if (req.params.user_id === req.user.userId) {
+      throw { status: 400, message: 'You cannot change your own role on this project.' };
+    }
+    const { projectRole } = z.object({ projectRole: projectRoleSchema }).parse(req.body);
+    const projectId = req.params.id;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const assignment = await tx.project_admin_assignments.findUnique({
+        where: { project_id_user_id: { project_id: projectId, user_id: req.params.user_id } },
+      });
+      if (!assignment) {
+        throw { status: 404, message: 'Team member not found on this project.' };
+      }
+      const nextAssignment = await tx.project_admin_assignments.update({
+        where: { project_id_user_id: { project_id: projectId, user_id: req.params.user_id } },
+        data: { role: projectRole as ProjectRole },
+        include: { user: { select: { id: true, email: true, role: true, is_active: true } } },
+      });
+      await tx.audit_log.create({
+        data: {
+          user_id: req.user.userId,
+          action: 'PROJECT_TEAM_ROLE_UPDATED',
+          entity_type: 'PROJECT',
+          entity_id: projectId,
+          details: { member_user_id: req.params.user_id, projectRole },
+        },
+      });
+      return {
+        id: nextAssignment.user.id,
+        email: nextAssignment.user.email,
+        systemRole: nextAssignment.user.role,
+        projectRole: nextAssignment.role,
+        isActive: nextAssignment.user.is_active,
+        assignedAt: nextAssignment.created_at,
+      };
+    });
+
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id/team/:user_id', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('team:manage'), async (req: any, res, next) => {
+  try {
+    if (req.params.user_id === req.user.userId) {
+      throw { status: 400, message: 'You cannot remove yourself from this project.' };
+    }
+    const projectId = req.params.id;
+    const deleted = await prisma.$transaction(async (tx) => {
+      const removed = await tx.project_admin_assignments.deleteMany({
+        where: { project_id: projectId, user_id: req.params.user_id },
+      });
+      if (removed.count === 0) {
+        throw { status: 404, message: 'Team member not found on this project.' };
+      }
+      await tx.audit_log.create({
+        data: {
+          user_id: req.user.userId,
+          action: 'PROJECT_TEAM_MEMBER_REMOVED',
+          entity_type: 'PROJECT',
+          entity_id: projectId,
+          details: { member_user_id: req.params.user_id },
+        },
+      });
+      return { removed: true };
+    });
+    res.json(deleted);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/team/:user_id/send-reset', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('team:manage'), async (req, res, next) => {
+  try {
+    const assignment = await prisma.project_admin_assignments.findUnique({
+      where: { project_id_user_id: { project_id: req.params.id, user_id: req.params.user_id } },
+      include: { user: { select: { email: true } } },
+    });
+    if (!assignment) throw { status: 404, message: 'Team member not found on this project.' };
+    const redirectTo = process.env.ADMIN_RESET_URL || 'https://standvault.co.zw/admin/reset-password';
+    await AuthService.forgotPassword(assignment.user.email, redirectTo, 'admin');
+    res.json({ message: `Password reset email sent to ${assignment.user.email}.` });
   } catch (err) {
     next(err);
   }

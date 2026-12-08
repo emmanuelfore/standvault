@@ -38,7 +38,7 @@ router.get('/template', (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename="migration_template.xlsx"');
     res.send(buffer);
 });
-router.post('/validate', rbac_1.requireProjectIsolation, async (req, res, next) => {
+router.post('/validate', rbac_1.requireProjectIsolation, (0, rbac_1.requireProjectPermission)('migration:manage'), async (req, res, next) => {
     try {
         const parsed = importSchema.parse(req.body);
         const report = await migration_services_1.MigrationService.validateStructuredImport(parsed);
@@ -48,7 +48,7 @@ router.post('/validate', rbac_1.requireProjectIsolation, async (req, res, next) 
         next(err);
     }
 });
-router.post('/upload', upload.single('file'), rbac_1.requireProjectIsolation, async (req, res, next) => {
+router.post('/upload', upload.single('file'), rbac_1.requireProjectIsolation, (0, rbac_1.requireProjectPermission)('migration:manage'), async (req, res, next) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -69,7 +69,7 @@ router.post('/upload', upload.single('file'), rbac_1.requireProjectIsolation, as
     }
 });
 const httpUrlSchema = zod_1.z.url({ protocol: /^https?$/ });
-router.post('/commit', rbac_1.requireProjectIsolation, async (req, res, next) => {
+router.post('/commit', rbac_1.requireProjectIsolation, (0, rbac_1.requireProjectPermission)('migration:manage'), async (req, res, next) => {
     try {
         const schema = importSchema.extend({
             invite_base_url: httpUrlSchema.optional()
@@ -84,7 +84,7 @@ router.post('/commit', rbac_1.requireProjectIsolation, async (req, res, next) =>
         next(err);
     }
 });
-router.post('/commit-upload', upload.single('file'), rbac_1.requireProjectIsolation, async (req, res, next) => {
+router.post('/commit-upload', upload.single('file'), rbac_1.requireProjectIsolation, (0, rbac_1.requireProjectPermission)('migration:manage'), async (req, res, next) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -114,7 +114,7 @@ router.post('/commit-upload', upload.single('file'), rbac_1.requireProjectIsolat
         next(err);
     }
 });
-router.post('/invitations', rbac_1.requireProjectIsolation, async (req, res, next) => {
+router.post('/invitations', rbac_1.requireProjectIsolation, (0, rbac_1.requireProjectPermission)('migration:manage'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             project_id: zod_1.z.string(),

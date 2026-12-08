@@ -132,12 +132,13 @@ class ProjectService {
     }
     static async listProjects(userId, role) {
         if (role === 'SYSTEM_ADMIN') {
-            return await db_1.prisma.projects.findMany({
+            const projects = await db_1.prisma.projects.findMany({
                 include: {
                     configs: { orderBy: { version: 'desc' }, take: 1 },
                     _count: { select: { stands: true } }
                 }
             });
+            return projects.map((project) => ({ ...project, project_role: 'SYSTEM_ADMIN' }));
         }
         const assignments = await db_1.prisma.project_admin_assignments.findMany({
             where: { user_id: userId },
@@ -150,7 +151,7 @@ class ProjectService {
                 }
             }
         });
-        return assignments.map(a => a.project);
+        return assignments.map((a) => ({ ...a.project, project_role: a.role }));
     }
     static async getDashboardData(projectId, dateRange = {}) {
         const currentDateFilter = buildDateFilter(dateRange.startDate, dateRange.endDate);

@@ -21,7 +21,7 @@ type BuyerAccount = {
 
 const BuyerAccounts = () => {
   const navigate = useNavigate();
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const [accounts, setAccounts] = useState<BuyerAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [sendingBuyerId, setSendingBuyerId] = useState('');
@@ -243,39 +243,47 @@ const BuyerAccounts = () => {
                         <User size={14} />
                         Profile
                       </button>
-                      <button
-                        onClick={() => navigate(`/buyers/${account.buyer_id}?tab=profile`)}
-                        className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold flex items-center gap-2"
-                      >
-                        <Edit3 size={14} />
-                        Edit Account
-                      </button>
-                      <button
-                        onClick={() => {
-                          setSelectedBuyer({ id: account.buyer_id, ...account });
-                          setIsPasswordModalOpen(true);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 text-sm font-bold flex items-center gap-2"
-                      >
-                        <KeyRound size={14} />
-                        Set Password
-                      </button>
-                      <button
-                        onClick={() => handleSendAccess(account.buyer_id)}
-                        disabled={sendingBuyerId === account.buyer_id}
-                        className="px-3 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white text-sm font-bold flex items-center gap-2"
-                      >
-                        {sendingBuyerId === account.buyer_id ? <RefreshCw size={14} className="animate-spin" /> : <Mail size={14} />}
-                        Send Access
-                      </button>
-                      <button
-                        onClick={() => handleDeleteAccount(account.buyer_id, account.purchaser_name)}
-                        disabled={deletingIds.has(account.buyer_id)}
-                        className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 transition-colors"
-                        title="Delete Account"
-                      >
-                        {deletingIds.has(account.buyer_id) ? <RefreshCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                      </button>
+                      {can('buyers:manage') && (
+                        <button
+                          onClick={() => navigate(`/buyers/${account.buyer_id}?tab=profile`)}
+                          className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold flex items-center gap-2"
+                        >
+                          <Edit3 size={14} />
+                          Edit Account
+                        </button>
+                      )}
+                      {can('buyers:reset_password') && (
+                        <button
+                          onClick={() => {
+                            setSelectedBuyer({ id: account.buyer_id, ...account });
+                            setIsPasswordModalOpen(true);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 text-sm font-bold flex items-center gap-2"
+                        >
+                          <KeyRound size={14} />
+                          Set Password
+                        </button>
+                      )}
+                      {can('buyers:manage') && (
+                        <button
+                          onClick={() => handleSendAccess(account.buyer_id)}
+                          disabled={sendingBuyerId === account.buyer_id}
+                          className="px-3 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white text-sm font-bold flex items-center gap-2"
+                        >
+                          {sendingBuyerId === account.buyer_id ? <RefreshCw size={14} className="animate-spin" /> : <Mail size={14} />}
+                          Send Access
+                        </button>
+                      )}
+                      {can('buyers:delete') && (
+                        <button
+                          onClick={() => handleDeleteAccount(account.buyer_id, account.purchaser_name)}
+                          disabled={deletingIds.has(account.buyer_id)}
+                          className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 transition-colors"
+                          title="Delete Account"
+                        >
+                          {deletingIds.has(account.buyer_id) ? <RefreshCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

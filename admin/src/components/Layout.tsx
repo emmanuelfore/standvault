@@ -26,6 +26,7 @@ import {
   Zap
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { formatEffectiveRole, PROJECT_ROLE_META } from '../lib/permissions';
 import { useAuth } from '../contexts/AuthContext';
 import { useProject } from '../contexts/ProjectContext';
 
@@ -54,7 +55,7 @@ export const Layout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { selectedProject, projects, selectProject } = useProject();
+  const { selectedProject, projects, selectProject, currentProjectRole, can } = useProject();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenu = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
@@ -115,9 +116,9 @@ export const Layout = () => {
     { icon: Zap, label: 'Apply Fees', href: '/additional-fees' },
     { icon: Map, label: 'Stands', href: '/stands' },
     { icon: ClipboardCheck, label: 'Proof of Payment', href: '/pop-queue' },
-    { icon: FileText, label: 'Reports', href: '/reports' },
+    ...(can('reports:export') ? [{ icon: FileText, label: 'Reports', href: '/reports' }] : []),
     { icon: Megaphone, label: 'Announcements', href: '/announcements' },
-    { icon: Upload, label: 'Migration', href: '/migration' }
+    ...(can('migration:manage') ? [{ icon: Upload, label: 'Migration', href: '/migration' }] : []),
   ];
 
   const buyerMenuItems: SidebarItem[] = [
@@ -222,8 +223,15 @@ export const Layout = () => {
                             : 'bg-secondary-900 text-secondary-300 hover:bg-secondary-800 hover:text-white'
                         )}
                       >
-                        <Building2 size={16} />
-                        <span className="font-medium text-sm">{project.name}</span>
+                        <Building2 size={16} className="shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <span className="font-medium text-sm block truncate">{project.name}</span>
+                          {project.project_role && project.project_role !== 'SYSTEM_ADMIN' && (
+                            <span className="text-[10px] uppercase tracking-wider opacity-75">
+                              {PROJECT_ROLE_META[project.project_role]?.label}
+                            </span>
+                          )}
+                        </div>
                       </button>
                     ))}
                     {projects.length === 0 && (
@@ -267,8 +275,8 @@ export const Layout = () => {
             <div ref={accountMenu} className="relative flex items-center gap-3 pl-6 border-l border-white/10">
               <div className="text-right hidden sm:block">
                 <p className="text-sm font-semibold">{user?.email || 'Guest'}</p>
-                <p className="text-xs text-secondary-500">
-                  {isBuyer ? 'Purchaser' : user?.role?.replace('_', ' ') || 'User'}
+                <p className="text-xs text-secondary-400">
+                  {formatEffectiveRole(user?.role, currentProjectRole)}
                 </p>
               </div>
               <button ref={accountButton} type="button" aria-label="Account options" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((open) => !open)} className="w-10 h-10 rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary-400 bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-white font-bold shadow-lg shadow-primary-600/20">

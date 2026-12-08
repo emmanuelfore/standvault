@@ -16,25 +16,43 @@ const authMiddleware = (req, res, next) => {
                 return next({ status: 401, message: 'Unauthorized' });
             }
             const user = await db_1.prisma.users.findUnique({
-                where: { email: data.user.email.toLowerCase() }
+                where: { email: data.user.email.toLowerCase() },
+                include: {
+                    admin_assignments: {
+                        select: {
+                            project_id: true,
+                            role: true,
+                            project: { select: { name: true } }
+                        }
+                    }
+                }
             });
             if (!user) {
                 return next({ status: 401, message: 'Unauthorized' });
+            }
+            if (user.is_active === false) {
+                return next({ status: 403, message: 'Your account has been deactivated. Contact your administrator.' });
             }
             const buyerProfile = user.role === 'BUYER'
                 ? await db_1.prisma.buyers.findFirst({ where: { user_id: user.id } })
                 : null;
             req.user = {
                 userId: user.id,
-                id: user.id, // alias: login returns `id`, keep both shapes compatible
+                id: user.id,
                 email: user.email,
                 role: user.role,
+                isActive: user.is_active,
                 buyerId: buyerProfile?.id || null,
-                supabaseUserId: data.user.id
+                supabaseUserId: data.user.id,
+                projectAssignments: (user.admin_assignments || []).map((a) => ({
+                    projectId: a.project_id,
+                    projectName: a.project?.name || '',
+                    role: a.role,
+                })),
             };
             next();
         }
-        catch (err) {
+        catch {
             next({ status: 401, message: 'Unauthorized' });
         }
     })();

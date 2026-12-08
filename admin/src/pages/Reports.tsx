@@ -40,7 +40,7 @@ const reportTypes = [
 ];
 
 const Reports = () => {
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const [activeReport, setActiveReport] = useState(reportTypes[0].id);
   const [reportData, setReportData] = useState<any>(null);
   const [stats, setStats] = useState<any>(null);
@@ -85,16 +85,16 @@ const Reports = () => {
   };
 
   useEffect(() => {
-    if (selectedProject) {
+    if (selectedProject && can('reports:export')) {
       fetchStats();
     }
-  }, [selectedProject]);
+  }, [selectedProject, can]);
 
   useEffect(() => {
-    if (selectedProject) {
+    if (selectedProject && can('reports:export')) {
       fetchReport(activeReport);
     }
-  }, [selectedProject, activeReport, startDate, endDate, statusFilter]);
+  }, [selectedProject, activeReport, startDate, endDate, statusFilter, can]);
 
   const handleDownload = async (type: string, format: string) => {
     if (!selectedProject) return;
@@ -134,6 +134,20 @@ const Reports = () => {
         </div>
         <h2 className="text-2xl font-bold">Select a Project First</h2>
         <p className="text-secondary-500 mt-2">You need to select a project to generate reports.</p>
+      </div>
+    );
+  }
+
+  if (!can('reports:export')) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
+        <div className="w-20 h-20 bg-white/5 rounded-full flex items-center justify-center mb-6">
+          <Shield size={36} className="text-secondary-500" />
+        </div>
+        <h2 className="text-2xl font-bold">Restricted Access</h2>
+        <p className="text-secondary-400 mt-2 max-w-md">
+          Your role on {selectedProject.name} does not include report exports. Contact your Project Owner if you need Finance or Viewer access.
+        </p>
       </div>
     );
   }

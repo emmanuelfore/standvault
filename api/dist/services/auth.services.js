@@ -121,6 +121,9 @@ class AuthService {
             }
         }
         let user = await db_1.prisma.users.findUnique({ where: { email: normalizedEmail } });
+        if (user && user.is_active === false) {
+            throw { status: 403, message: 'Your account has been deactivated. Contact your administrator.' };
+        }
         let signInResponse = await supabase_1.supabasePublic.auth.signInWithPassword({
             email: normalizedEmail,
             password
@@ -295,6 +298,30 @@ class AuthService {
     }
     static async setPassword(token, newPassword) {
         await this.consumeTokenAndUpdatePassword('INVITATION', token, newPassword, 'Invalid or expired invitation token');
+    }
+    static async changePassword(userId, email, currentPassword, newPassword) {
+        const normalizedEmail = email.trim().toLowerCase();
+        const user = await db_1.prisma.users.findUnique({ where: { id: userId } });
+        if (!user) {
+            throw { status: 404, message: 'Account not found.' };
+        }
+        // Verify current password against Supabase Auth or legacy bcrypt hash
+        const signInCheck = await supabase_1.supabasePublic.auth.signInWithPassword({
+            email: normalizedEmail,
+            password: currentPassword,
+        });
+        if (signInCheck.error) {
+            const legacyValid = user.password_hash ? await bcryptjs_1.default.compare(currentPassword, user.password_hash) : false;
+            if (!legacyValid) {
+                throw { status: 400, message: 'Current password is incorrect.' };
+            }
+        }
+        const newPasswordHash = await bcryptjs_1.default.hash(newPassword, 12);
+        await this.bootstrapLegacyUserToSupabase(normalizedEmail, newPassword);
+        await db_1.prisma.users.update({
+            where: { id: userId },
+            data: { password_hash: newPasswordHash, updated_at: new Date() },
+        });
     }
 }
 exports.AuthService = AuthService;

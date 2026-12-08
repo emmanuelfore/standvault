@@ -1,0 +1,11 @@
+DO $$ BEGIN
+  CREATE TYPE "ProjectRole" AS ENUM ('PROJECT_OWNER', 'FINANCE', 'SALES', 'VIEWER');
+EXCEPTION
+  WHEN duplicate_object THEN null;
+END $$;
+
+ALTER TABLE "users"
+  ADD COLUMN IF NOT EXISTS "is_active" BOOLEAN NOT NULL DEFAULT true;
+
+ALTER TABLE "project_admin_assignments"
+  ADD COLUMN IF NOT EXISTS "role" "ProjectRole" NOT NULL DEFAULT 'PROJECT_OWNER';

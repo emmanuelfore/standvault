@@ -53,7 +53,7 @@ const BuyerProfile = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const [activeTab, setActiveTab] = useState('ledger');
   const [buyer, setBuyer] = useState<any>(null);
   const [ledger, setLedger] = useState<any[]>([]);
@@ -395,18 +395,22 @@ const BuyerProfile = () => {
           >
             <Printer size={16} /> Print Statement
           </button>
-          <button 
-            onClick={() => setIsEditModalOpen(true)}
-            className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all active:scale-95"
-          >
-            Edit Profile
-          </button>
-          <button 
-            onClick={() => setIsPaymentModalOpen(true)}
-            className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary-600/20 active:scale-95"
-          >
-            Record Payment
-          </button>
+          {can('buyers:manage') && (
+            <button 
+              onClick={() => setIsEditModalOpen(true)}
+              className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all active:scale-95"
+            >
+              Edit Profile
+            </button>
+          )}
+          {can('payments:record') && (
+            <button 
+              onClick={() => setIsPaymentModalOpen(true)}
+              className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary-600/20 active:scale-95"
+            >
+              Record Payment
+            </button>
+          )}
         </div>
       </div>
 
@@ -449,12 +453,14 @@ const BuyerProfile = () => {
               <p className="text-sm text-secondary-400 mt-1">This purchaser has been allocated a stand but does not have a payment schedule yet. Monthly installments cannot be tracked until a plan is generated.</p>
             </div>
           </div>
-          <button 
-            onClick={handleGenerateSchedule}
-            className="w-full md:w-auto px-8 py-4 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl font-black uppercase tracking-widest text-xs transition-all shadow-lg shadow-orange-500/20"
-          >
-            Create Payment Plan Now
-          </button>
+          {can('buyers:manage') && (
+            <button 
+              onClick={handleGenerateSchedule}
+              className="w-full md:w-auto px-8 py-4 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl font-black uppercase tracking-widest text-xs transition-all shadow-lg shadow-orange-500/20"
+            >
+              Create Payment Plan Now
+            </button>
+          )}
         </div>
       )}
 
@@ -496,12 +502,14 @@ const BuyerProfile = () => {
                       className="bg-secondary-950 border border-white/10 rounded-xl px-4 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-primary-600/50 text-white"
                     />
                   </div>
-                  <button 
-                    onClick={() => setIsFeeModalOpen(true)}
-                    className="flex items-center gap-2 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-orange-600/20"
-                  >
-                    <Plus size={16} /> Apply Fee
-                  </button>
+                  {can('fees:manage') && (
+                    <button 
+                      onClick={() => setIsFeeModalOpen(true)}
+                      className="flex items-center gap-2 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-orange-600/20"
+                    >
+                      <Plus size={16} /> Apply Fee
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -581,7 +589,7 @@ const BuyerProfile = () => {
                                     <FileText size={14} />
                                 </a>
                             )}
-                            {entry.entry_type === "PAYMENT" && !entry.pop_submissions?.length && buyer?.stand?.project_id && (
+                            {can('payments:record') && entry.entry_type === "PAYMENT" && !entry.pop_submissions?.length && buyer?.stand?.project_id && (
                               <AttachPaymentProof projectId={buyer.stand.project_id} paymentId={entry.id}
                                 onAttached={(proof) => setLedger((rows) => rows.map((row) => row.id === entry.id
                                   ? { ...row, pop_submissions: [proof] } : row))} />
@@ -624,12 +632,14 @@ const BuyerProfile = () => {
                   <h3 className="font-bold">Fee Settlement Status</h3>
                   <p className="text-xs text-secondary-500 mt-0.5">Tracking payment allocations to project fees</p>
                 </div>
-                <button 
-                  onClick={() => setIsFeeModalOpen(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-secondary-800 hover:bg-secondary-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all"
-                >
-                  <Plus size={14} /> Add New Fee
-                </button>
+                {can('fees:manage') && (
+                  <button 
+                    onClick={() => setIsFeeModalOpen(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-secondary-800 hover:bg-secondary-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all"
+                  >
+                    <Plus size={14} /> Add New Fee
+                  </button>
+                )}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -717,7 +727,7 @@ const BuyerProfile = () => {
                   <h3 className="font-bold">Payment Plan</h3>
                   <p className="text-xs text-secondary-500 mt-0.5">Projected instalments and milestones</p>
                 </div>
-                {!schedule && (
+                {!schedule && can('buyers:manage') && (
                   <button 
                     onClick={handleGenerateSchedule}
                     disabled={isGeneratingSchedule}
@@ -736,12 +746,14 @@ const BuyerProfile = () => {
                     <h4 className="font-bold text-lg">No Payment Plan Created</h4>
                     <p className="text-secondary-500 max-w-sm mx-auto mt-2">This purchaser does not have an active payment plan yet. Create one to set up their monthly instalments.</p>
                   </div>
-                  <button 
-                    onClick={handleGenerateSchedule}
-                    className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold mt-2 shadow-lg shadow-primary-600/20"
-                  >
-                    Create Payment Plan Now
-                  </button>
+                  {can('buyers:manage') && (
+                    <button 
+                      onClick={handleGenerateSchedule}
+                      className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold mt-2 shadow-lg shadow-primary-600/20"
+                    >
+                      Create Payment Plan Now
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -833,15 +845,17 @@ const BuyerProfile = () => {
                   </div>
                 </div>
               ))}
-              <button 
-                onClick={() => setIsAddDocModalOpen(true)}
-                className="p-8 rounded-2xl border-2 border-dashed border-white/10 hover:border-primary-500/50 hover:bg-primary-500/5 transition-all group flex flex-col items-center justify-center gap-3"
-              >
-                <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center text-secondary-500 group-hover:text-primary-400 group-hover:bg-primary-500/10 transition-all">
-                  <Plus size={24} />
-                </div>
-                <span className="text-sm font-bold text-secondary-400 group-hover:text-primary-400">Upload Document</span>
-              </button>
+              {can('buyers:manage') && (
+                <button 
+                  onClick={() => setIsAddDocModalOpen(true)}
+                  className="p-8 rounded-2xl border-2 border-dashed border-white/10 hover:border-primary-500/50 hover:bg-primary-500/5 transition-all group flex flex-col items-center justify-center gap-3"
+                >
+                  <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center text-secondary-500 group-hover:text-primary-400 group-hover:bg-primary-500/10 transition-all">
+                    <Plus size={24} />
+                  </div>
+                  <span className="text-sm font-bold text-secondary-400 group-hover:text-primary-400">Upload Document</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -901,13 +915,15 @@ const BuyerProfile = () => {
                         <h4 className="text-lg font-bold">Portal Account</h4>
                         <p className="text-xs text-secondary-500 mt-1">Manage the purchaser login and access email.</p>
                       </div>
-                      <button
-                        onClick={() => setIsEditModalOpen(true)}
-                        className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
-                      >
-                        <Edit3 size={16} />
-                        Edit Account
-                      </button>
+                      {can('buyers:manage') && (
+                        <button
+                          onClick={() => setIsEditModalOpen(true)}
+                          className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
+                        >
+                          <Edit3 size={16} />
+                          Edit Account
+                        </button>
+                      )}
                     </div>
                     <div className="grid grid-cols-1 gap-4">
                       <div>
@@ -915,29 +931,35 @@ const BuyerProfile = () => {
                         <p className="font-medium mt-1">{buyer.user?.email}</p>
                       </div>
                       <div className="flex items-center gap-3 flex-wrap">
-                        <button
-                          onClick={handleSendAccess}
-                          disabled={sendingAccess || !projectId}
-                          className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white rounded-xl text-sm font-bold transition-all flex items-center gap-2"
-                        >
-                          <MailCheck size={16} />
-                          {sendingAccess ? 'Sending...' : 'Send Access Email'}
-                        </button>
-                        <button
-                          onClick={() => setIsPasswordModalOpen(true)}
-                          className="px-4 py-2 bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
-                        >
-                          <KeyRound size={16} />
-                          Set Custom Password
-                        </button>
-                        <button
-                          onClick={handleDeleteAccount}
-                          disabled={isDeleting}
-                          className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
-                        >
-                          {isDeleting ? <RefreshCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                          {isDeleting ? 'Deleting...' : 'Delete Account'}
-                        </button>
+                        {can('buyers:manage') && (
+                          <button
+                            onClick={handleSendAccess}
+                            disabled={sendingAccess || !projectId}
+                            className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white rounded-xl text-sm font-bold transition-all flex items-center gap-2"
+                          >
+                            <MailCheck size={16} />
+                            {sendingAccess ? 'Sending...' : 'Send Access Email'}
+                          </button>
+                        )}
+                        {can('buyers:reset_password') && (
+                          <button
+                            onClick={() => setIsPasswordModalOpen(true)}
+                            className="px-4 py-2 bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
+                          >
+                            <KeyRound size={16} />
+                            Set Custom Password
+                          </button>
+                        )}
+                        {can('buyers:delete') && (
+                          <button
+                            onClick={handleDeleteAccount}
+                            disabled={isDeleting}
+                            className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 rounded-xl text-sm font-bold transition-all flex items-center gap-2"
+                          >
+                            {isDeleting ? <RefreshCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                            {isDeleting ? 'Deleting...' : 'Delete Account'}
+                          </button>
+                        )}
                       </div>
                       {accessMessage && (
                         <p className="text-sm text-secondary-300">{accessMessage}</p>

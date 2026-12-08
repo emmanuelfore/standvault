@@ -159,7 +159,7 @@ const Payments = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const missingProofOnly = searchParams.get("proof") === "missing";
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [buyers, setBuyers] = useState<BuyerRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -713,7 +713,7 @@ const Payments = () => {
                           <Receipt size={13} />
                           Proof
                         </button>
-                      ) : selectedProject && !payment.proof_url && !payment.pop_submissions?.length ? (
+                      ) : can('payments:record') && selectedProject && !payment.proof_url && !payment.pop_submissions?.length ? (
                         <AttachPaymentProof
                           projectId={selectedProject.id}
                           paymentId={payment.id}

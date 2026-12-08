@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '../middlewares/auth';
-import { requireProofProjectAccess, requireRole } from '../middlewares/rbac';
+import { requireProofProjectAccess, requireProjectPermission, requireRole } from '../middlewares/rbac';
 import { PopService } from '../services/pop.services';
 
 const router = Router();
@@ -9,7 +9,7 @@ const router = Router();
 router.use(authMiddleware, requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']));
 router.use('/:submission_id', requireProofProjectAccess);
 
-router.post('/:submission_id/approve', async (req: any, res, next) => {
+router.post('/:submission_id/approve', requireProjectPermission('pop:review'), async (req: any, res, next) => {
   try {
     const updated = await PopService.approvePop(req.params.submission_id, req.user.userId);
     res.json(updated);
@@ -28,7 +28,7 @@ router.get('/:submission_id/proof-status', async (req: any, res, next) => {
   }
 });
 
-router.post('/:submission_id/reject', async (req, res, next) => {
+router.post('/:submission_id/reject', requireProjectPermission('pop:review'), async (req, res, next) => {
   try {
     const schema = z.object({ reason: z.string().min(1) });
     const parsed = schema.parse(req.body);

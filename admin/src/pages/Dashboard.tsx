@@ -119,7 +119,7 @@ const Dashboard = () => {
   const defaultRange = useMemo(() => getDefaultDateRange(), []);
   const [startDate, setStartDate] = useState(defaultRange.startDate);
   const [endDate, setEndDate] = useState(defaultRange.endDate);
-  const { selectedProject, projects, selectProject } = useProject();
+  const { selectedProject, projects, selectProject, can } = useProject();
 
   const dateParams = useMemo(() => {
     const params = new URLSearchParams();
@@ -500,13 +500,15 @@ const Dashboard = () => {
 
                     <div className="pt-8 border-t border-white/10 flex flex-col gap-4">
                         <h4 className="text-xs font-bold uppercase tracking-widest text-secondary-500">Quick Actions</h4>
-                        <button
-                            type="button"
-                            onClick={() => navigate('/reports')}
-                            className="w-full py-4 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold transition-all shadow-xl shadow-primary-600/30 active:scale-95 flex items-center justify-center gap-2"
-                        >
-                            <PieChartIcon size={18} /> Deep Analytics
-                        </button>
+                        {can('reports:export') && (
+                          <button
+                              type="button"
+                              onClick={() => navigate('/reports')}
+                              className="w-full py-4 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold transition-all shadow-xl shadow-primary-600/30 active:scale-95 flex items-center justify-center gap-2"
+                          >
+                              <PieChartIcon size={18} /> Deep Analytics
+                          </button>
+                        )}
                         <button
                             type="button"
                             onClick={() => navigate('/pop-queue')}

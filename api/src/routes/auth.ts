@@ -96,6 +96,23 @@ router.get('/me', authMiddleware, (req: any, res) => {
   res.json({ user: req.user });
 });
 
+router.post('/change-password', authMiddleware, async (req: any, res, next) => {
+  try {
+    const schema = z.object({
+      currentPassword: z.string().min(1, 'Enter your current password.'),
+      newPassword: passwordPolicySchema,
+    });
+    const parsed = schema.parse(req.body);
+    await AuthService.changePassword(req.user.userId, req.user.email, parsed.currentPassword, parsed.newPassword);
+    res.json({ message: 'Password updated successfully.' });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return next({ status: 400, message: error.issues[0]?.message || 'Invalid input' });
+    }
+    next(error);
+  }
+});
+
 const forgotPasswordAttempts = new Map<string, number[]>();
 const FORGOT_WINDOW_MS = 10 * 60 * 1000;
 const FORGOT_MAX_ATTEMPTS = 10;

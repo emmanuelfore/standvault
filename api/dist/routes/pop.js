@@ -8,7 +8,7 @@ const pop_services_1 = require("../services/pop.services");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware, (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']));
 router.use('/:submission_id', rbac_1.requireProofProjectAccess);
-router.post('/:submission_id/approve', async (req, res, next) => {
+router.post('/:submission_id/approve', (0, rbac_1.requireProjectPermission)('pop:review'), async (req, res, next) => {
     try {
         const updated = await pop_services_1.PopService.approvePop(req.params.submission_id, req.user.userId);
         res.json(updated);
@@ -27,7 +27,7 @@ router.get('/:submission_id/proof-status', async (req, res, next) => {
         next(err);
     }
 });
-router.post('/:submission_id/reject', async (req, res, next) => {
+router.post('/:submission_id/reject', (0, rbac_1.requireProjectPermission)('pop:review'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({ reason: zod_1.z.string().min(1) });
         const parsed = schema.parse(req.body);

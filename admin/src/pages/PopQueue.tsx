@@ -144,7 +144,7 @@ const PopQueue = () => {
   const [selectedSubmission, setSelectedSubmission] = useState<PoPSubmission | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [processingAction, setProcessingAction] = useState<'approve' | 'approve-open' | 'reject' | null>(null);
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const isProcessing = processingAction !== null;
 
   const fetchQueue = async () => {
@@ -468,52 +468,68 @@ const PopQueue = () => {
               </div>
 
               <div className="p-8 flex flex-col gap-6">
-                <div className="flex flex-col gap-3">
-                  <label className="text-xs font-bold text-secondary-400 uppercase tracking-widest">Rejection Reason (Required if rejecting)</label>
-                  <textarea 
-                    value={rejectReason}
-                    onChange={(e) => setRejectReason(e.target.value)}
-                    placeholder="Enter reason for rejection..."
-                    className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 px-4 focus:ring-2 focus:ring-red-500/30 outline-none transition-all resize-none text-sm"
-                    rows={3}
-                  ></textarea>
-                </div>
+                {can('pop:review') ? (
+                  <>
+                    <div className="flex flex-col gap-3">
+                      <label className="text-xs font-bold text-secondary-400 uppercase tracking-widest">Rejection Reason (Required if rejecting)</label>
+                      <textarea 
+                        value={rejectReason}
+                        onChange={(e) => setRejectReason(e.target.value)}
+                        placeholder="Enter reason for rejection..."
+                        className="w-full bg-secondary-950 border border-white/10 rounded-xl py-3 px-4 focus:ring-2 focus:ring-red-500/30 outline-none transition-all resize-none text-sm"
+                        rows={3}
+                      ></textarea>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <button 
-                    onClick={() => handleReject(selectedSubmission.id)}
-                    disabled={!rejectReason || isProcessing}
-                    className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-red-500/10 text-red-400 border border-red-500/20 font-black tracking-widest uppercase text-xs hover:bg-red-500 hover:text-white transition-all disabled:opacity-30 disabled:hover:bg-red-500/10 disabled:hover:text-red-400"
-                  >
-                    {processingAction === 'reject' ? <Loader2 size={18} className="animate-spin" /> : <XCircle size={18} />}
-                    Reject submission
-                  </button>
-                  <button 
-                    onClick={() => handleApprove(selectedSubmission)}
-                    disabled={isProcessing}
-                    className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-green-500 text-white font-black tracking-widest uppercase text-xs hover:bg-green-600 shadow-lg shadow-green-500/20 transition-all disabled:opacity-50"
-                  >
-                    {processingAction === 'approve' ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
-                    Approve & Verify
-                  </button>
-                </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <button 
+                        onClick={() => handleReject(selectedSubmission.id)}
+                        disabled={!rejectReason || isProcessing}
+                        className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-red-500/10 text-red-400 border border-red-500/20 font-black tracking-widest uppercase text-xs hover:bg-red-500 hover:text-white transition-all disabled:opacity-30 disabled:hover:bg-red-500/10 disabled:hover:text-red-400"
+                      >
+                        {processingAction === 'reject' ? <Loader2 size={18} className="animate-spin" /> : <XCircle size={18} />}
+                        Reject submission
+                      </button>
+                      <button 
+                        onClick={() => handleApprove(selectedSubmission)}
+                        disabled={isProcessing}
+                        className="flex items-center justify-center gap-2 py-4 rounded-2xl bg-green-500 text-white font-black tracking-widest uppercase text-xs hover:bg-green-600 shadow-lg shadow-green-500/20 transition-all disabled:opacity-50"
+                      >
+                        {processingAction === 'approve' ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
+                        Approve & Verify
+                      </button>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <button
-                    onClick={() => navigate(`/buyers/${selectedSubmission.buyer_id}`)}
-                    className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-white/5 text-white border border-white/10 font-bold text-xs hover:bg-white/10 transition-all"
-                  >
-                    View Profile
-                  </button>
-                  <button
-                    onClick={() => handleApprove(selectedSubmission, true)}
-                    disabled={isProcessing}
-                    className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-primary-600 text-white font-bold text-xs hover:bg-primary-700 transition-all disabled:opacity-50"
-                  >
-                    {processingAction === 'approve-open' ? <Loader2 size={14} className="animate-spin" /> : null}
-                    Approve & Open Statement
-                  </button>
-                </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <button
+                        onClick={() => navigate(`/buyers/${selectedSubmission.buyer_id}`)}
+                        className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-white/5 text-white border border-white/10 font-bold text-xs hover:bg-white/10 transition-all"
+                      >
+                        View Profile
+                      </button>
+                      <button
+                        onClick={() => handleApprove(selectedSubmission, true)}
+                        disabled={isProcessing}
+                        className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-primary-600 text-white font-bold text-xs hover:bg-primary-700 transition-all disabled:opacity-50"
+                      >
+                        {processingAction === 'approve-open' ? <Loader2 size={14} className="animate-spin" /> : null}
+                        Approve & Open Statement
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-4">
+                    <p className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-xs text-secondary-300">
+                      Read-only view: Finance or Project Owner permissions are required to approve or reject proof of payment submissions.
+                    </p>
+                    <button
+                      onClick={() => navigate(`/buyers/${selectedSubmission.buyer_id}`)}
+                      className="flex items-center justify-center gap-2 py-3 rounded-2xl bg-white/5 text-white border border-white/10 font-bold text-xs hover:bg-white/10 transition-all"
+                    >
+                      View Profile
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

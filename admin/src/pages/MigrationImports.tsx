@@ -21,7 +21,7 @@ type ImportIssue = {
 
 const MigrationImports = () => {
   const navigate = useNavigate();
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const [masterFile, setMasterFile] = useState<File | null>(null);
   const [validating, setValidating] = useState(false);
@@ -176,6 +176,13 @@ const MigrationImports = () => {
       {!selectedProject ? (
         <div className="glass rounded-2xl p-8 border border-orange-500/20 bg-orange-500/10 text-orange-300">
           Select a project first before preparing a migration import.
+        </div>
+      ) : !can('migration:manage') ? (
+        <div className="glass rounded-2xl p-8 border border-white/10 text-secondary-300">
+          <p className="font-bold text-white">Restricted access</p>
+          <p className="text-sm text-secondary-400 mt-1">
+            Only Project Owners and System Administrators can run migration imports for this project.
+          </p>
         </div>
       ) : (
         <>

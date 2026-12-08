@@ -1,16 +1,20 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import api from '../lib/api';
 import { useAuth } from './AuthContext';
+import { hasProjectPermission, type ProjectPermission, type ProjectRoleType } from '../lib/permissions';
 
-interface Project {
+export interface Project {
   id: string;
   name: string;
+  project_role?: ProjectRoleType | 'SYSTEM_ADMIN';
 }
 
 interface ProjectContextType {
   selectedProject: Project | null;
   projects: Project[];
   loading: boolean;
+  currentProjectRole: ProjectRoleType | 'SYSTEM_ADMIN' | null;
+  can: (permission: ProjectPermission) => boolean;
   selectProject: (id: string) => void;
   refreshProjects: () => Promise<void>;
 }
@@ -37,7 +41,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const response = await api.get('/projects');
       setProjects(response.data);
-      
+
       const savedProjectId = localStorage.getItem('selectedProjectId');
       const next = response.data.find((project: Project) => project.id === savedProjectId)
         ?? (response.data.length === 1 ? response.data[0] : null);
@@ -56,15 +60,35 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [user?.id, authLoading]);
 
   const selectProject = (id: string) => {
-    const found = projects.find(p => p.id === id);
+    const found = projects.find((p) => p.id === id);
     if (found) {
       setSelectedProject(found);
       localStorage.setItem('selectedProjectId', id);
     }
   };
 
+  const currentProjectRole: ProjectRoleType | 'SYSTEM_ADMIN' | null =
+    user?.role === 'SYSTEM_ADMIN'
+      ? 'SYSTEM_ADMIN'
+      : selectedProject?.project_role ?? null;
+
+  const can = useCallback(
+    (permission: ProjectPermission) => hasProjectPermission(user?.role, currentProjectRole, permission),
+    [user?.role, currentProjectRole]
+  );
+
   return (
-    <ProjectContext.Provider value={{ selectedProject, projects, loading, selectProject, refreshProjects }}>
+    <ProjectContext.Provider
+      value={{
+        selectedProject,
+        projects,
+        loading,
+        currentProjectRole,
+        can,
+        selectProject,
+        refreshProjects,
+      }}
+    >
       {children}
     </ProjectContext.Provider>
   );

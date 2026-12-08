@@ -12,11 +12,19 @@ enum UserRole {
   BUYER
 }
 
+enum ProjectRole {
+  PROJECT_OWNER
+  FINANCE
+  SALES
+  VIEWER
+}
+
 model users {
   id            String    @id @default(uuid())
   email         String    @unique
   password_hash String?
   role          UserRole
+  is_active     Boolean   @default(true)
   created_at    DateTime  @default(now())
   updated_at    DateTime  @default(now()) @updatedAt
 
@@ -86,10 +94,11 @@ model project_configs {
 }
 
 model project_admin_assignments {
-  id          String   @id @default(uuid())
+  id          String      @id @default(uuid())
   project_id  String
   user_id     String
-  created_at  DateTime @default(now())
+  role        ProjectRole @default(PROJECT_OWNER)
+  created_at  DateTime    @default(now())
 
   project     projects @relation(fields: [project_id], references: [id])
   user        users    @relation(fields: [user_id], references: [id])

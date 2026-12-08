@@ -150,12 +150,13 @@ export class ProjectService {
 
   static async listProjects(userId: string, role: string) {
     if (role === 'SYSTEM_ADMIN') {
-      return await prisma.projects.findMany({
+      const projects = await prisma.projects.findMany({
         include: {
           configs: { orderBy: { version: 'desc' }, take: 1 },
           _count: { select: { stands: true } }
         }
       });
+      return projects.map((project) => ({ ...project, project_role: 'SYSTEM_ADMIN' as const }));
     }
 
     const assignments = await prisma.project_admin_assignments.findMany({
@@ -170,7 +171,7 @@ export class ProjectService {
       }
     });
 
-    return assignments.map(a => a.project);
+    return assignments.map((a) => ({ ...a.project, project_role: a.role }));
   }
 
   static async getDashboardData(projectId: string, dateRange: DashboardDateRange = {}) {

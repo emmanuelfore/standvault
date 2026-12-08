@@ -38,7 +38,7 @@ router.get('/:buyer_id', async (req, res, next) => {
 });
 const httpUrl = zod_1.z.url({ protocol: /^https?$/ });
 const validDateString = zod_1.z.string().refine((val) => !Number.isNaN(new Date(val).getTime()), 'Invalid date');
-router.patch('/:buyer_id/details', async (req, res, next) => {
+router.patch('/:buyer_id/details', (0, rbac_1.requireBuyerOrProjectPermission)('buyers:manage'), async (req, res, next) => {
     try {
         const isAdmin = req.user?.role === 'SYSTEM_ADMIN' || req.user?.role === 'PROJECT_ADMIN';
         const schema = zod_1.z.object({
@@ -59,7 +59,7 @@ router.patch('/:buyer_id/details', async (req, res, next) => {
         next(err);
     }
 });
-router.patch('/:buyer_id/account', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.patch('/:buyer_id/account', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('buyers:manage'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             email: zod_1.z.string().email()
@@ -83,7 +83,7 @@ router.get('/:buyer_id/schedule', async (req, res, next) => {
         next(err);
     }
 });
-router.post('/:buyer_id/schedule', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/schedule', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('buyers:manage'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             start_date: zod_1.z.string().optional(),
@@ -131,7 +131,7 @@ router.get('/:buyer_id/ledger', async (req, res, next) => {
         next(err);
     }
 });
-router.post('/:buyer_id/ledger/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/ledger/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('payments:record'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
@@ -151,7 +151,7 @@ router.post('/:buyer_id/ledger/payments', (0, rbac_1.requireRole)(['SYSTEM_ADMIN
         next(err);
     }
 });
-router.post('/:buyer_id/ledger/reversals', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/ledger/reversals', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('payments:record'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
@@ -179,7 +179,7 @@ router.delete('/:buyer_id/ledger/:entry_id', (0, rbac_1.requireRole)(['SYSTEM_AD
         next(err);
     }
 });
-router.post('/:buyer_id/ledger/fees', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/ledger/fees', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('fees:manage'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             amount: zod_1.z.number().positive(),
@@ -194,7 +194,7 @@ router.post('/:buyer_id/ledger/fees', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', '
         next(err);
     }
 });
-router.post('/:buyer_id/penalty/calculate', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/penalty/calculate', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('fees:manage'), async (req, res, next) => {
     try {
         const result = await penalty_services_1.PenaltyService.calculatePenalty(req.params.buyer_id);
         res.json(result);
@@ -203,7 +203,7 @@ router.post('/:buyer_id/penalty/calculate', (0, rbac_1.requireRole)(['SYSTEM_ADM
         next(err);
     }
 });
-router.post('/:buyer_id/penalty/:calc_id/approve', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/penalty/:calc_id/approve', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('fees:manage'), async (req, res, next) => {
     try {
         const entry = await penalty_services_1.PenaltyService.approvePenalty(req.params.calc_id, req.user.userId, req.params.buyer_id);
         res.json(entry);
@@ -264,7 +264,7 @@ router.get('/:buyer_id/documents/balance-confirmation', async (req, res, next) =
         next(err);
     }
 });
-router.post('/:buyer_id/documents', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/documents', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('buyers:manage'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             title: zod_1.z.string().min(1),
@@ -279,7 +279,7 @@ router.post('/:buyer_id/documents', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PR
         next(err);
     }
 });
-router.post('/:buyer_id/password', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.post('/:buyer_id/password', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('buyers:reset_password'), async (req, res, next) => {
     try {
         const schema = zod_1.z.object({
             password: zod_1.z
@@ -295,7 +295,7 @@ router.post('/:buyer_id/password', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PRO
         next(err);
     }
 });
-router.delete('/:buyer_id', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
+router.delete('/:buyer_id', (0, rbac_1.requireRole)(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), (0, rbac_1.requireProjectPermission)('buyers:delete'), async (req, res, next) => {
     try {
         const result = await buyer_services_1.BuyerService.deletePurchaserAccount(req.params.buyer_id);
         res.json(result);

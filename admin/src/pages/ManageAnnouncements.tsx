@@ -19,7 +19,7 @@ import TablePagination from '../components/TablePagination';
  * Standardizes hook usage to avoid invalid hook call errors during HMR.
  */
 const ManageAnnouncements = () => {
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -119,12 +119,14 @@ const ManageAnnouncements = () => {
           <h1 className="text-3xl font-bold">Project Announcements</h1>
           <p className="text-secondary-400 mt-1">Broadcast important updates and notices to all project purchasers.</p>
         </div>
-        <button 
-          onClick={() => setIsModalOpen(true)}
-          className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold flex items-center gap-2 shadow-lg shadow-primary-600/20 transition-all active:scale-95"
-        >
-          <Plus size={20} /> Broadcast Notice
-        </button>
+        {can('announcements:manage') && (
+          <button 
+            onClick={() => setIsModalOpen(true)}
+            className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-2xl font-bold flex items-center gap-2 shadow-lg shadow-primary-600/20 transition-all active:scale-95"
+          >
+            <Plus size={20} /> Broadcast Notice
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

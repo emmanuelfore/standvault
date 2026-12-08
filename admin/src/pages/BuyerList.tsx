@@ -101,7 +101,7 @@ const BuyerList = () => {
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedBuyerForPayment, setSelectedBuyerForPayment] = useState<Buyer | null>(null);
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
 
   const fetchBuyers = async () => {
     if (!selectedProject) {
@@ -276,7 +276,7 @@ const BuyerList = () => {
             <Printer size={16} />
             Print List
           </button>
-          {!selectedProject ? null : (
+          {!selectedProject || !can('buyers:manage') ? null : (
             <button 
                 onClick={() => setIsAddModalOpen(true)}
                 className="flex items-center gap-2 px-6 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-black uppercase tracking-widest transition-all shadow-lg shadow-primary-600/20 active:scale-95"
@@ -434,13 +434,15 @@ const BuyerList = () => {
                       >
                         <User size={18} />
                       </button>
-                      <button
-                        onClick={() => setSelectedBuyerForPayment(buyer)}
-                        title="Record Payment"
-                        className="p-2 text-green-400 hover:bg-green-500/10 rounded-lg transition-all"
-                      >
-                        <CreditCard size={18} />
-                      </button>
+                      {can('payments:record') && (
+                        <button
+                          onClick={() => setSelectedBuyerForPayment(buyer)}
+                          title="Record Payment"
+                          className="p-2 text-green-400 hover:bg-green-500/10 rounded-lg transition-all"
+                        >
+                          <CreditCard size={18} />
+                        </button>
+                      )}
                       <button 
                         onClick={() => navigate(`/buyers/${buyer.id}?tab=ledger`)}
                         title="Proper Statement (from Profile)"

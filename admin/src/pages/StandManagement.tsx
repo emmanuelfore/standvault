@@ -25,7 +25,7 @@ const StandManagement = () => {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [sizeFilter, setSizeFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
 
   const fetchStands = async () => {
     if (!selectedProject) {
@@ -212,22 +212,26 @@ const StandManagement = () => {
             <Download size={16} />
             Excel
           </button>
-          <button
-            onClick={() => setIsImportModalOpen(true)}
-            disabled={!selectedProject}
-            className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 disabled:opacity-50 border border-white/10 rounded-xl text-sm font-bold transition-all"
-          >
-            <Upload size={18} />
-            Bulk Import
-          </button>
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            disabled={!selectedProject}
-            className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/50 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary-600/20 active:scale-95"
-          >
-            <Plus size={20} />
-            Add Stand
-          </button>
+          {can('stands:create') && (
+            <>
+              <button
+                onClick={() => setIsImportModalOpen(true)}
+                disabled={!selectedProject}
+                className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 disabled:opacity-50 border border-white/10 rounded-xl text-sm font-bold transition-all"
+              >
+                <Upload size={18} />
+                Bulk Import
+              </button>
+              <button
+                onClick={() => setIsAddModalOpen(true)}
+                disabled={!selectedProject}
+                className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/50 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-primary-600/20 active:scale-95"
+              >
+                <Plus size={20} />
+                Add Stand
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -350,7 +354,7 @@ const StandManagement = () => {
                     </td>
                     <td className="px-8 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {stand.status === 'AVAILABLE' ? (
+                        {can('stands:status') && stand.status === 'AVAILABLE' ? (
                           <button
                             onClick={() => updateStandStatus(stand.id, 'HELD')}
                             title="Hold Stand"
@@ -358,7 +362,7 @@ const StandManagement = () => {
                           >
                             <Lock size={16} />
                           </button>
-                        ) : stand.status === 'RESERVED' || stand.status === 'HELD' ? (
+                        ) : can('stands:status') && (stand.status === 'RESERVED' || stand.status === 'HELD') ? (
                           <button
                             onClick={() => handleReleaseStand(stand)}
                             title="Release Stand"

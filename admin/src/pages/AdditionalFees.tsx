@@ -42,7 +42,7 @@ const AdditionalFees = () => {
   const [historyStand, setHistoryStand] = useState('');
   const [historyStartDate, setHistoryStartDate] = useState('');
   const [historyEndDate, setHistoryEndDate] = useState('');
-  const { selectedProject } = useProject();
+  const { selectedProject, can } = useProject();
 
   const fetchFees = async () => {
     if (!selectedProject) {
@@ -231,18 +231,20 @@ const AdditionalFees = () => {
         >
           Fee History
         </button>
-        <button
-          onClick={() => setActiveView('apply')}
-          className={cn(
-            "px-6 py-3 rounded-xl text-sm font-bold transition-all",
-            activeView === 'apply' ? "bg-primary-600 text-white shadow-lg shadow-primary-600/20" : "text-secondary-500 hover:text-white"
-          )}
-        >
-          Apply Fee
-        </button>
+        {can('fees:manage') && (
+          <button
+            onClick={() => setActiveView('apply')}
+            className={cn(
+              "px-6 py-3 rounded-xl text-sm font-bold transition-all",
+              activeView === 'apply' ? "bg-primary-600 text-white shadow-lg shadow-primary-600/20" : "text-secondary-500 hover:text-white"
+            )}
+          >
+            Apply Fee
+          </button>
+        )}
       </div>
 
-      {activeView === 'apply' && (
+      {activeView === 'apply' && can('fees:manage') && (
       <>
       <div className="flex items-center gap-2 p-1 bg-white/5 rounded-2xl w-fit border border-white/5">
         <button

@@ -5,7 +5,16 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fc from 'fast-check';
-import { requireBuyerIsolation, requireProjectIsolation, preventBuyerFinancialMutation, requireRole, requireProofProjectAccess, requireDocumentProjectAccess } from '../middlewares/rbac';
+import {
+  requireBuyerIsolation,
+  requireProjectIsolation,
+  preventBuyerFinancialMutation,
+  requireRole,
+  requireProofProjectAccess,
+  requireDocumentProjectAccess,
+  requireProjectPermission,
+  requireBuyerOrProjectPermission,
+} from '../middlewares/rbac';
 import { prisma } from '../db';
 
 vi.mock('../db', () => ({
@@ -125,10 +134,9 @@ describe('RBAC Middleware Property Tests', () => {
     const res = mockResponse();
     const next = mockNext();
     await requireBuyerIsolation(req, res, next);
-    expect(prisma.buyers.findFirst).toHaveBeenCalledWith({
+    expect(prisma.buyers.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'buyer-b', stand: { project: { admins: { some: { user_id: 'admin' } } } } },
-      select: { id: true },
-    });
+    }));
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
   });
@@ -142,10 +150,9 @@ describe('RBAC Middleware Property Tests', () => {
     const res = mockResponse();
     vi.mocked(lookup).mockResolvedValueOnce(null);
     await middleware(req, res, next);
-    expect(lookup).toHaveBeenCalledWith({
+    expect(lookup).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'asset', buyer: { stand: { project: { admins: { some: { user_id: 'admin' } } } } } },
-      select: { id: true },
-    });
+    }));
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
     vi.mocked(lookup).mockResolvedValueOnce({ id: 'asset' } as any);
@@ -220,5 +227,98 @@ describe('RBAC Middleware Property Tests', () => {
       ),
       { numRuns: 100 }
     );
+  });
+
+  describe('Granular Per-Project Role Permissions', () => {
+    it.each([
+      ['VIEWER', 'dashboard:view', true],
+      ['VIEWER', 'reports:export', true],
+      ['VIEWER', 'payments:record', false],
+      ['VIEWER', 'buyers:manage', false],
+      ['VIEWER', 'pop:review', false],
+      ['VIEWER', 'stands:create', false],
+      ['VIEWER', 'team:manage', false],
+      ['VIEWER', 'migration:manage', false],
+      ['SALES', 'buyers:manage', true],
+      ['SALES', 'stands:status', true],
+      ['SALES', 'announcements:manage', true],
+      ['SALES', 'payments:record', false],
+      ['SALES', 'pop:review', false],
+      ['SALES', 'fees:manage', false],
+      ['SALES', 'reports:export', false],
+      ['SALES', 'migration:manage', false],
+      ['SALES', 'team:manage', false],
+      ['FINANCE', 'payments:record', true],
+      ['FINANCE', 'pop:review', true],
+      ['FINANCE', 'fees:manage', true],
+      ['FINANCE', 'reconciliation:manage', true],
+      ['FINANCE', 'reports:export', true],
+      ['FINANCE', 'buyers:manage', false],
+      ['FINANCE', 'stands:create', false],
+      ['FINANCE', 'migration:manage', false],
+      ['FINANCE', 'team:manage', false],
+      ['PROJECT_OWNER', 'team:manage', true],
+      ['PROJECT_OWNER', 'migration:manage', true],
+      ['PROJECT_OWNER', 'buyers:delete', true],
+      ['PROJECT_OWNER', 'payments:record', true],
+    ] as const)('enforces %s permission %s -> %s', async (projectRole, permission, allowed) => {
+      const req: any = {
+        user: { role: 'PROJECT_ADMIN', userId: 'admin-1' },
+        projectRole,
+        originalUrl: '/projects/p1/action',
+        method: 'POST',
+      };
+      const res = mockResponse();
+      const next = mockNext();
+
+      await requireProjectPermission(permission)(req, res, next);
+
+      if (allowed) {
+        expect(next).toHaveBeenCalledOnce();
+        expect(res.status).not.toHaveBeenCalled();
+      } else {
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(next).not.toHaveBeenCalled();
+        expect(prisma.audit_log.create).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({
+            action: 'UNAUTHORIZED_ACCESS',
+            details: expect.objectContaining({ reason: `PERMISSION_RESTRICTION:${permission}` }),
+          }),
+        }));
+      }
+    });
+
+    it('always grants SYSTEM_ADMIN all project permissions', async () => {
+      const req: any = {
+        user: { role: 'SYSTEM_ADMIN', userId: 'sys-1' },
+        projectRole: 'SYSTEM_ADMIN',
+        originalUrl: '/projects/p1/team',
+        method: 'POST',
+      };
+      const res = mockResponse();
+      const next = mockNext();
+
+      await requireProjectPermission('team:manage')(req, res, next);
+      expect(next).toHaveBeenCalledOnce();
+      expect(res.status).not.toHaveBeenCalled();
+    });
+
+    it('allows BUYER self-edits on requireBuyerOrProjectPermission while restricting VIEWER admins', async () => {
+      const buyerReq: any = { user: { role: 'BUYER', userId: 'b-1' }, originalUrl: '/buyers/b-1/details' };
+      const buyerNext = mockNext();
+      await requireBuyerOrProjectPermission('buyers:manage')(buyerReq, mockResponse(), buyerNext);
+      expect(buyerNext).toHaveBeenCalledOnce();
+
+      const viewerReq: any = {
+        user: { role: 'PROJECT_ADMIN', userId: 'v-1' },
+        projectRole: 'VIEWER',
+        originalUrl: '/buyers/b-1/details',
+      };
+      const viewerRes = mockResponse();
+      const viewerNext = mockNext();
+      await requireBuyerOrProjectPermission('buyers:manage')(viewerReq, viewerRes, viewerNext);
+      expect(viewerRes.status).toHaveBeenCalledWith(403);
+      expect(viewerNext).not.toHaveBeenCalled();
+    });
   });
 });
