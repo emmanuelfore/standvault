@@ -47,6 +47,8 @@ const AddBuyerModal: React.FC<AddBuyerModalProps> = ({ isOpen, onClose, projectI
       setCreatedBuyerId(null);
       setScheduleCreated(false);
       setRecordedPaymentIds([]);
+      setStands([]);
+      setStandId('');
       setError('');
       return;
     }

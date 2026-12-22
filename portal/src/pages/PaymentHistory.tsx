@@ -127,6 +127,7 @@ const PaymentHistory = () => {
         amount: Number(entry.amount || 0),
         effective_date: entry.effective_date || entry.created_at,
         payment_method: entry.payment_method,
+        reference: entry.reference,
         status: entry.status || (entry.is_verified ? 'VERIFIED' : 'PENDING'),
         proof_url: entry.proof_url || entry.file_url || entry.pop_submissions?.find((proof: { file_url?: string }) => proof.file_url)?.file_url || linkedProofs.get(entry.id),
         isDeposit: Boolean(entry.is_deposit),
@@ -140,6 +141,7 @@ const PaymentHistory = () => {
         amount: Number(sub.amount || 0),
         effective_date: sub.payment_date || sub.created_at,
         payment_method: sub.payment_method,
+        reference: sub.reference,
         status: sub.status || 'PENDING',
         proof_url: sub.file_url,
         isDeposit: false,
@@ -340,6 +342,11 @@ const PaymentHistory = () => {
                         {tx.payment_method && (
                           <span className="rounded-md bg-white/5 px-2 py-0.5 text-[9px] font-bold text-slate-400">
                             {String(tx.payment_method).replaceAll('_', ' ')}
+                          </span>
+                        )}
+                        {tx.reference && (
+                          <span className="rounded-md bg-white/5 px-2 py-0.5 text-[9px] font-bold text-slate-300">
+                            Ref: {tx.reference}
                           </span>
                         )}
                       </div>

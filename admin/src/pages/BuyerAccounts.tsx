@@ -357,13 +357,13 @@ const BuyerAccounts = () => {
                     />
                   </th>
                 )}
-                <th className="px-6 py-4 border-b border-white/10">Purchaser</th>
-                <th className="px-6 py-4 border-b border-white/10">Stand</th>
-                <th className="px-6 py-4 border-b border-white/10">Email</th>
-                <th className="px-6 py-4 border-b border-white/10">Account Status</th>
-                <th className="px-6 py-4 border-b border-white/10">Portal Access</th>
-                <th className="px-6 py-4 border-b border-white/10">Last Sign In</th>
-                <th className="px-6 py-4 border-b border-white/10">Actions</th>
+                <th className="px-4 py-3.5 border-b border-white/10">Purchaser</th>
+                <th className="px-4 py-3.5 border-b border-white/10">Stand</th>
+                <th className="px-4 py-3.5 border-b border-white/10">Email</th>
+                <th className="px-4 py-3.5 border-b border-white/10 whitespace-nowrap">Account Status</th>
+                <th className="px-4 py-3.5 border-b border-white/10 whitespace-nowrap">Portal Access</th>
+                <th className="px-4 py-3.5 border-b border-white/10 whitespace-nowrap">Last Sign In</th>
+                <th className="px-4 py-3.5 border-b border-white/10">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5 text-sm">
@@ -386,16 +386,16 @@ const BuyerAccounts = () => {
                       />
                     </td>
                   )}
-                  <td className="px-6 py-4 font-semibold">{account.purchaser_name}</td>
-                  <td className="px-6 py-4">{account.stand_number}</td>
-                  <td className="px-6 py-4 text-secondary-300">{account.email}</td>
-                  <td className="px-6 py-4">
-                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${statusClass(account.auth_status)}`}>
+                  <td className="px-4 py-3.5 font-semibold whitespace-nowrap">{account.purchaser_name}</td>
+                  <td className="px-4 py-3.5 whitespace-nowrap">{account.stand_number}</td>
+                  <td className="px-4 py-3.5 text-secondary-300">{account.email}</td>
+                  <td className="px-4 py-3.5 whitespace-nowrap">
+                    <span className={`inline-flex whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${statusClass(account.auth_status)}`}>
                       {account.auth_status === 'NOT_PROVISIONED' ? 'Needs Invite' : account.auth_status}
                     </span>
                   </td>
-                  <td className="px-6 py-4">
-                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
+                  <td className="px-4 py-3.5 whitespace-nowrap">
+                    <span className={`inline-flex whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
                       account.is_active === false
                         ? 'bg-red-500/10 text-red-400 border-red-500/20'
                         : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
@@ -403,43 +403,43 @@ const BuyerAccounts = () => {
                       {account.is_active === false ? 'Restricted' : 'Allowed'}
                     </span>
                   </td>
-                  <td className="px-6 py-4 text-secondary-400">
+                  <td className="px-4 py-3.5 text-secondary-400 whitespace-nowrap">
                     {account.last_sign_in_at ? new Date(account.last_sign_in_at).toLocaleString() : 'Never'}
                   </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-[260px]">
                       <button
                         onClick={() => navigate(`/buyers/${account.buyer_id}`)}
-                        className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold flex items-center gap-2"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                       >
-                        <User size={14} />
+                        <User size={13} />
                         Profile
                       </button>
                       {can('buyers:manage') && (
                         <button
                           onClick={() => navigate(`/buyers/${account.buyer_id}?tab=profile`)}
-                          className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold flex items-center gap-2"
+                          className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
-                          <Edit3 size={14} />
-                          Edit Account
+                          <Edit3 size={13} />
+                          Edit
                         </button>
                       )}
                       {can('buyers:manage') && (
                         <button
                           onClick={() => handleToggleAccess(account)}
                           disabled={togglingIds.has(account.buyer_id)}
-                          className={`px-3 py-2 rounded-xl text-sm font-bold flex items-center gap-2 border disabled:opacity-50 ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border disabled:opacity-50 whitespace-nowrap ${
                             account.is_active === false
                               ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400'
                               : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/20 text-red-400'
                           }`}
                         >
                           {togglingIds.has(account.buyer_id) ? (
-                            <RefreshCw size={14} className="animate-spin" />
+                            <RefreshCw size={13} className="animate-spin" />
                           ) : account.is_active === false ? (
-                            <Unlock size={14} />
+                            <Unlock size={13} />
                           ) : (
-                            <Lock size={14} />
+                            <Lock size={13} />
                           )}
                           {account.is_active === false ? 'Restore Access' : 'Restrict Access'}
                         </button>
@@ -450,9 +450,9 @@ const BuyerAccounts = () => {
                             setSelectedBuyer({ id: account.buyer_id, ...account });
                             setIsPasswordModalOpen(true);
                           }}
-                          className="px-3 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 text-sm font-bold flex items-center gap-2"
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 text-orange-400 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
-                          <KeyRound size={14} />
+                          <KeyRound size={13} />
                           Set Password
                         </button>
                       )}
@@ -461,9 +461,9 @@ const BuyerAccounts = () => {
                           onClick={() => handleSendAccess(account.buyer_id)}
                           disabled={sendingBuyerId === account.buyer_id || account.is_active === false}
                           title={account.is_active === false ? 'Restore access before sending an invite' : 'Send Access Email'}
-                          className="px-3 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white text-sm font-bold flex items-center gap-2"
+                          className="px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
                         >
-                          {sendingBuyerId === account.buyer_id ? <RefreshCw size={14} className="animate-spin" /> : <Mail size={14} />}
+                          {sendingBuyerId === account.buyer_id ? <RefreshCw size={13} className="animate-spin" /> : <Mail size={13} />}
                           Send Access
                         </button>
                       )}
@@ -471,10 +471,10 @@ const BuyerAccounts = () => {
                         <button
                           onClick={() => handleDeleteAccount(account.buyer_id, account.purchaser_name)}
                           disabled={deletingIds.has(account.buyer_id)}
-                          className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 transition-colors"
+                          className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 text-red-400 transition-colors"
                           title="Delete Account"
                         >
-                          {deletingIds.has(account.buyer_id) ? <RefreshCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                          {deletingIds.has(account.buyer_id) ? <RefreshCw size={14} className="animate-spin" /> : <Trash2 size={14} />}
                         </button>
                       )}
                     </div>
