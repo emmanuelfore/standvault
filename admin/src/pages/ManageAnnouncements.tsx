@@ -6,7 +6,10 @@ import {
   Trash2, 
   Users, 
   Info,
-  AlertCircle
+  AlertCircle,
+  BellRing,
+  CheckCircle2,
+  Send
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import api from '../lib/api';
@@ -31,6 +34,80 @@ const ManageAnnouncements = () => {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [priority, setPriority] = useState<'LOW' | 'NORMAL' | 'HIGH'>('NORMAL');
+
+  // Monthly Payment Reminders
+  const [reminderDays, setReminderDays] = useState<7 | 14 | 30>(7);
+  const [includeOverdue, setIncludeOverdue] = useState(true);
+  const [reminderNote, setReminderNote] = useState('');
+  const [reminderPreview, setReminderPreview] = useState<{
+    recipientCount: number;
+    totalAmount: number;
+    recipients: Array<{
+      buyer_id: string;
+      purchaser_name: string;
+      stand_number: string;
+      currency: string;
+      overdue_amount: number;
+      due_soon_amount: number;
+      total_due: number;
+      next_due_date: string | null;
+    }>;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [sendingReminders, setSendingReminders] = useState(false);
+  const [reminderMessage, setReminderMessage] = useState('');
+  const [reminderError, setReminderError] = useState('');
+
+  const fetchReminderPreview = async () => {
+    if (!selectedProject || !can('announcements:manage')) {
+      setReminderPreview(null);
+      return;
+    }
+    setPreviewLoading(true);
+    setReminderError('');
+    try {
+      const response = await api.get(`/projects/${selectedProject.id}/payment-reminders/preview`, {
+        params: { daysAhead: reminderDays, includeOverdue },
+      });
+      setReminderPreview(response.data);
+    } catch (err: any) {
+      setReminderError(err.response?.data?.error || 'Could not load payment reminder preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchReminderPreview();
+  }, [selectedProject?.id, reminderDays, includeOverdue]);
+
+  const handleSendReminders = async () => {
+    if (!selectedProject || !reminderPreview?.recipientCount) return;
+    if (
+      !window.confirm(
+        `Send monthly payment reminders to ${reminderPreview.recipientCount} buyer(s) totaling $${reminderPreview.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}?`
+      )
+    ) {
+      return;
+    }
+    setSendingReminders(true);
+    setReminderError('');
+    setReminderMessage('');
+    try {
+      const response = await api.post(`/projects/${selectedProject.id}/payment-reminders/send`, {
+        daysAhead: reminderDays,
+        includeOverdue,
+        customNote: reminderNote.trim() || undefined,
+      });
+      setReminderMessage(`Sent ${response.data.sentCount} monthly payment reminder(s) to buyer portals.`);
+      setReminderNote('');
+      fetchReminderPreview();
+    } catch (err: any) {
+      setReminderError(err.response?.data?.error || 'Failed to send monthly reminders.');
+    } finally {
+      setSendingReminders(false);
+    }
+  };
 
   const fetchAnnouncements = async () => {
     if (!selectedProject) {
@@ -128,6 +205,125 @@ const ManageAnnouncements = () => {
           </button>
         )}
       </div>
+
+      {can('announcements:manage') && (
+        <div className="glass rounded-3xl p-6 border border-primary-500/20 flex flex-col gap-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-primary-600/20 text-primary-300 border border-primary-500/20">
+                <BellRing size={20} />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold">Monthly Payment Reminders</h2>
+                <p className="text-xs text-secondary-400 mt-0.5">
+                  Send personalized due &amp; overdue instalment reminders straight to buyer portals.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleSendReminders}
+              disabled={sendingReminders || previewLoading || !reminderPreview?.recipientCount}
+              className="px-5 py-2.5 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/40 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+            >
+              <Send size={15} />
+              {sendingReminders
+                ? 'Sending...'
+                : `Send Reminders${reminderPreview?.recipientCount ? ` (${reminderPreview.recipientCount})` : ''}`}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 text-xs font-bold text-secondary-300">
+              Due window:
+              <select
+                value={reminderDays}
+                onChange={(e) => setReminderDays(Number(e.target.value) as 7 | 14 | 30)}
+                className="bg-secondary-950/70 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-bold text-white outline-none focus:ring-2 focus:ring-primary-600/50"
+              >
+                <option value={7}>Next 7 days</option>
+                <option value={14}>Next 14 days</option>
+                <option value={30}>Next 30 days</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-xs font-bold text-secondary-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeOverdue}
+                onChange={(e) => setIncludeOverdue(e.target.checked)}
+                className="size-4 accent-primary-600"
+              />
+              Include overdue instalments
+            </label>
+            {reminderPreview && (
+              <span className="text-xs font-bold text-primary-300 ml-auto">
+                {reminderPreview.recipientCount} buyer(s) due · Total{' '}
+                ${reminderPreview.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            )}
+          </div>
+
+          <input
+            value={reminderNote}
+            onChange={(e) => setReminderNote(e.target.value)}
+            maxLength={400}
+            placeholder="Optional note (e.g. bank details or payment deadline)..."
+            className="w-full bg-white/5 border border-white/10 rounded-xl py-2.5 px-4 text-sm outline-none focus:ring-2 focus:ring-primary-600/50"
+          />
+
+          {reminderMessage && (
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-2.5 text-emerald-300 text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 size={16} />
+              {reminderMessage}
+            </div>
+          )}
+          {reminderError && (
+            <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-red-300 text-xs font-bold flex items-center gap-2">
+              <AlertCircle size={16} />
+              {reminderError}
+            </div>
+          )}
+
+          {previewLoading ? (
+            <p className="text-xs text-secondary-400">Checking active payment schedules...</p>
+          ) : reminderPreview && reminderPreview.recipients.length > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-white/10">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-white/5 text-secondary-400 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-2.5">Buyer</th>
+                    <th className="px-4 py-2.5">Stand</th>
+                    <th className="px-4 py-2.5">Earliest Due</th>
+                    <th className="px-4 py-2.5 text-right">Overdue</th>
+                    <th className="px-4 py-2.5 text-right">Upcoming</th>
+                    <th className="px-4 py-2.5 text-right">Total Due</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {reminderPreview.recipients.slice(0, 10).map((r) => (
+                    <tr key={r.buyer_id} className="hover:bg-white/5">
+                      <td className="px-4 py-2.5 font-semibold text-white">{r.purchaser_name}</td>
+                      <td className="px-4 py-2.5 text-secondary-300">{r.stand_number}</td>
+                      <td className="px-4 py-2.5 text-secondary-400">{r.next_due_date || '—'}</td>
+                      <td className="px-4 py-2.5 text-right text-amber-300">
+                        {r.overdue_amount > 0 ? `${r.currency} ${r.overdue_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-secondary-200">
+                        {r.due_soon_amount > 0 ? `${r.currency} ${r.due_soon_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-bold text-white">
+                        {r.currency} {r.total_due.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-secondary-400">No buyers have overdue or upcoming instalments in this window.</p>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="md:col-span-3 relative">

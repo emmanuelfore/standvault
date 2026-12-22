@@ -396,6 +396,39 @@ router.post('/:id/announcements', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN'])
   }
 });
 
+router.get('/:id/payment-reminders/preview', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('announcements:manage'), async (req, res, next) => {
+  try {
+    const daysAhead = req.query.daysAhead !== undefined ? Number(req.query.daysAhead) : 7;
+    const includeOverdue = req.query.includeOverdue !== 'false';
+    if (!Number.isFinite(daysAhead) || daysAhead < 0 || daysAhead > 90) {
+      return res.status(400).json({ error: 'daysAhead must be between 0 and 90.' });
+    }
+    const preview = await NotificationService.previewMonthlyReminders(req.params.id, {
+      daysAhead,
+      includeOverdue,
+    });
+    res.json(preview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/payment-reminders/send', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('announcements:manage'), async (req: any, res, next) => {
+  try {
+    const schema = z.object({
+      daysAhead: z.number().int().min(0).max(90).optional(),
+      includeOverdue: z.boolean().optional(),
+      buyerIds: z.array(z.string().min(1)).max(500).optional(),
+      customNote: z.string().max(400).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const result = await NotificationService.sendMonthlyReminders(req.params.id, req.user.userId, parsed);
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/reports/custom', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('reports:export'), async (req, res, next) => {
   try {
     const format = req.query.format as string || 'xlsx';
