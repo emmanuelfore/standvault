@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
 
-const ANNUAL_PRICE_PER_BUYER = 5;
+const FLAT_PRICE_PER_BUYER = 7;
 const BUYER_PRESETS = [50, 100, 250, 500];
 
 const included = [
@@ -13,18 +13,18 @@ const included = [
 
 export function PricingSection() {
   const [buyerCount, setBuyerCount] = useState(100);
-  const annualTotal = buyerCount * ANNUAL_PRICE_PER_BUYER;
+  const totalFee = buyerCount * FLAT_PRICE_PER_BUYER;
 
   return (
     <section id="pricing" className="bg-[#f2f5f7] py-16 sm:py-20 lg:py-28" aria-labelledby="pricing-title">
       <div className="mx-auto grid max-w-[1440px] gap-10 px-4 sm:px-6 md:grid-cols-[1fr_1fr] md:items-center lg:gap-20 lg:px-8">
         <div>
           <h2 id="pricing-title" className="flex flex-wrap items-baseline gap-x-4 gap-y-2 font-bold tracking-[-0.04em] text-slate-950">
-            <span className="text-7xl leading-none text-teal-800 sm:text-8xl">${ANNUAL_PRICE_PER_BUYER}</span>
-            <span className="text-3xl leading-tight sm:text-4xl">per buyer per year</span>
+            <span className="text-7xl leading-none text-teal-800 sm:text-8xl">${FLAT_PRICE_PER_BUYER}</span>
+            <span className="text-3xl leading-tight sm:text-4xl">flat per buyer</span>
           </h2>
           <p className="mt-5 max-w-lg text-base leading-relaxed text-slate-700 sm:text-lg">
-            Your annual bill is based on active buyers. Team seats are included, and available stands are free.
+            Simple flat pricing based on your active buyers. No monthly subscription — team seats are included, and available stands are free.
           </p>
           <ul className="mt-8 grid gap-3.5 border-t border-slate-300 pt-6">
             {included.map((item) => (
@@ -37,10 +37,10 @@ export function PricingSection() {
         </div>
 
         <div className="rounded-2xl border border-slate-800 bg-[#10263d] p-5 text-white shadow-xl shadow-slate-900/15 sm:p-8 lg:p-10">
-          <h3 className="text-xl font-bold tracking-tight sm:text-2xl">Estimate your annual cost</h3>
+          <h3 className="text-xl font-bold tracking-tight sm:text-2xl">Estimate your total cost</h3>
           <div className="mt-6 border-b border-white/20 pb-6">
             <output htmlFor="buyer-count-slider" className="text-5xl font-bold leading-none tracking-[-0.04em] text-teal-200 tabular-nums">
-              ${annualTotal.toLocaleString()}<span className="ml-2 text-base font-medium tracking-normal text-slate-200">per year</span>
+              ${totalFee.toLocaleString()}<span className="ml-2 text-base font-medium tracking-normal text-slate-200">flat</span>
             </output>
           </div>
 

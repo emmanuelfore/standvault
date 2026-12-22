@@ -380,12 +380,85 @@ export class BuyerService {
         stand_number: buyer.stand?.stand_number || '',
         has_local_account: Boolean(buyer.user_id),
         has_supabase_account: Boolean(authUser),
+        is_active: buyer.user.is_active,
         auth_status: authUser ? (authUser.last_sign_in_at ? 'ACTIVE' : 'INVITED') : 'NOT_PROVISIONED',
         last_sign_in_at: authUser?.last_sign_in_at || null,
         created_at: buyer.created_at,
         supabase_user_id: authUser?.id || null
       };
     });
+  }
+
+  static async setBuyerAccess(projectId: string, buyerId: string, isActive: boolean, actorUserId?: string) {
+    const buyer = await prisma.buyers.findFirst({
+      where: { id: buyerId, stand: { project_id: projectId } },
+      include: { user: { select: { id: true, email: true, role: true, is_active: true } } }
+    });
+
+    if (!buyer) {
+      throw { status: 404, message: 'Buyer not found' };
+    }
+    if (buyer.user.role !== UserRole.BUYER) {
+      throw { status: 400, message: 'Cannot change access for a non-buyer account' };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.users.update({
+        where: { id: buyer.user.id },
+        data: { is_active: isActive }
+      });
+      await tx.audit_log.create({
+        data: {
+          user_id: actorUserId || null,
+          action: isActive ? 'BUYER_ACCESS_GRANTED' : 'BUYER_ACCESS_RESTRICTED',
+          entity_type: 'BUYER',
+          entity_id: buyer.id,
+          details: { project_id: projectId, email: buyer.user.email, is_active: isActive }
+        }
+      });
+    });
+
+    return { buyer_id: buyer.id, is_active: isActive };
+  }
+
+  static async bulkSetBuyerAccess(projectId: string, buyerIds: string[], isActive: boolean, actorUserId?: string) {
+    const uniqueBuyerIds = Array.from(new Set(buyerIds));
+    const buyers = await prisma.buyers.findMany({
+      where: {
+        id: { in: uniqueBuyerIds },
+        stand: { project_id: projectId },
+        user: { role: UserRole.BUYER }
+      },
+      select: { id: true, user_id: true, user: { select: { email: true } } }
+    });
+
+    if (buyers.length === 0) {
+      throw { status: 404, message: 'No matching buyers found in this project' };
+    }
+
+    const userIds = buyers.map((b) => b.user_id);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.users.updateMany({
+        where: { id: { in: userIds }, role: UserRole.BUYER },
+        data: { is_active: isActive }
+      });
+      await tx.audit_log.create({
+        data: {
+          user_id: actorUserId || null,
+          action: isActive ? 'BUYER_ACCESS_BULK_GRANTED' : 'BUYER_ACCESS_BULK_RESTRICTED',
+          entity_type: 'PROJECT',
+          entity_id: projectId,
+          details: {
+            count: buyers.length,
+            buyer_ids: buyers.map((b) => b.id),
+            is_active: isActive
+          }
+        }
+      });
+    });
+
+    return { updated: buyers.length, buyer_ids: buyers.map((b) => b.id), is_active: isActive };
   }
 
   static async sendBuyerAccessEmail(projectId: string, buyerId: string) {
@@ -396,6 +469,10 @@ export class BuyerService {
 
     if (!buyer) {
       throw { status: 404, message: 'Buyer not found' };
+    }
+
+    if (buyer.user.is_active === false) {
+      throw { status: 400, message: 'This buyer account is currently restricted. Restore access before sending an invite.' };
     }
 
     const redirectTo = process.env.BUYER_ACCESS_RESET_URL || 'https://standvault.co.zw/portal/reset-password';

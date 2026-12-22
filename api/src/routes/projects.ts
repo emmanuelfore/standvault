@@ -242,6 +242,31 @@ router.post('/:id/buyer-accounts/:buyer_id/send-access', requireRole(['SYSTEM_AD
   }
 });
 
+router.patch('/:id/buyer-accounts/:buyer_id/access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('buyers:manage'), async (req: any, res, next) => {
+  try {
+    const schema = z.object({ is_active: z.boolean() });
+    const { is_active } = schema.parse(req.body);
+    const result = await BuyerService.setBuyerAccess(req.params.id, req.params.buyer_id, is_active, req.user?.userId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/buyer-accounts/bulk-access', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), requireProjectPermission('buyers:manage'), async (req: any, res, next) => {
+  try {
+    const schema = z.object({
+      buyer_ids: z.array(z.string().min(1)).min(1).max(500),
+      is_active: z.boolean()
+    });
+    const { buyer_ids, is_active } = schema.parse(req.body);
+    const result = await BuyerService.bulkSetBuyerAccess(req.params.id, buyer_ids, is_active, req.user?.userId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/payments', requireRole(['SYSTEM_ADMIN', 'PROJECT_ADMIN']), async (req, res, next) => {
   try {
     const schema = z.object({
