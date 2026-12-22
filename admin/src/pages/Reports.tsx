@@ -305,6 +305,36 @@ const Reports = () => {
                  </div>
 
                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if (!reportData?.headers || !reportData?.rows) return;
+                        const esc = (v: unknown) => {
+                          const s = String(v ?? '');
+                          return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                        };
+                        const lines = [
+                          reportData.headers.map((h: any) => esc(typeof h === 'object' ? h.label || h.key : h)).join(','),
+                          ...reportData.rows.map((row: any) =>
+                            Array.isArray(row)
+                              ? row.map(esc).join(',')
+                              : reportData.headers.map((h: any) => esc(row[typeof h === 'object' ? h.key : h])).join(',')
+                          ),
+                        ];
+                        const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.download = `${activeReport}-report.csv`;
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        URL.revokeObjectURL(url);
+                      }}
+                      disabled={!reportData?.rows?.length}
+                      className="flex items-center gap-2 px-5 py-3 bg-sky-600/10 hover:bg-sky-600/20 disabled:opacity-40 text-sky-400 rounded-2xl text-xs font-black uppercase tracking-widest transition-all border border-sky-600/20 active:scale-95"
+                    >
+                       <Download size={14} /> CSV
+                    </button>
                     <button 
                       onClick={() => handleDownload(activeReport, 'xlsx')}
                       disabled={!!downloading}

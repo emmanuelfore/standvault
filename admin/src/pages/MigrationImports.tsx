@@ -30,6 +30,7 @@ const MigrationImports = () => {
   const [commitResult, setCommitResult] = useState<any>(null);
   const [error, setError] = useState('');
   const [hasValidated, setHasValidated] = useState(false);
+  const [sendInvites, setSendInvites] = useState(false);
 
   const hasFiles = !!masterFile;
 
@@ -116,6 +117,7 @@ const MigrationImports = () => {
       formData.append('file', masterFile);
       formData.append('project_id', selectedProject.id);
       formData.append('invite_base_url', getInviteBaseUrl());
+      formData.append('send_invites', sendInvites ? 'true' : 'false');
 
       // Browser sets the multipart boundary automatically.
       const response = await api.post('/migration/commit-upload', formData);
@@ -200,8 +202,24 @@ const MigrationImports = () => {
                     <span className="text-white mx-1 font-semibold">purchasers</span>, and 
                     <span className="text-white mx-1 font-semibold">ledger</span> history.
                   </p>
+                  <p className="text-xs text-amber-300/90 mt-2">
+                    Tip: In the <span className="font-bold">ledger</span> sheet, only include historical <span className="font-bold">PAYMENT</span> rows (and any extra fees/penalties) — do not add the stand purchase price as a FEE row, since StandVault records it automatically.
+                  </p>
                 </div>
               </div>
+
+              <label className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sendInvites}
+                  onChange={(e) => setSendInvites(e.target.checked)}
+                  className="size-4 accent-primary-600"
+                />
+                <span className="text-secondary-200">
+                  Send portal invitation emails immediately after import{' '}
+                  <span className="text-secondary-500">(leave unchecked to review or restrict unpaid buyers first)</span>
+                </span>
+              </label>
               
               <div 
                 onClick={() => document.getElementById('master-upload')?.click()}

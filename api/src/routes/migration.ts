@@ -76,11 +76,13 @@ const httpUrlSchema = z.url({ protocol: /^https?$/ });
 router.post('/commit', requireProjectIsolation, requireProjectPermission('migration:manage'), async (req: any, res, next) => {
   try {
     const schema = importSchema.extend({
-      invite_base_url: httpUrlSchema.optional()
+      invite_base_url: httpUrlSchema.optional(),
+      send_invites: z.boolean().optional()
     });
     const parsed = schema.parse(req.body);
     const result = await MigrationService.commitStructuredImport(parsed, req.user.userId, {
-      inviteBaseUrl: parsed.invite_base_url
+      inviteBaseUrl: parsed.invite_base_url,
+      sendInvites: parsed.send_invites === true
     });
     res.status(201).json(result);
   } catch (err) {
@@ -107,6 +109,7 @@ router.post('/commit-upload', upload.single('file'), requireProjectIsolation, re
     const inviteBaseUrl: string | undefined = rawInviteBaseUrl;
 
     const data = MigrationService.processExcelFile(req.file.buffer);
+    const sendInvites = String(req.body.send_invites ?? '').toLowerCase() === 'true';
     const result = await MigrationService.commitStructuredImport(
       {
         ...data,
@@ -114,7 +117,8 @@ router.post('/commit-upload', upload.single('file'), requireProjectIsolation, re
       },
       req.user.userId,
       {
-        inviteBaseUrl
+        inviteBaseUrl,
+        sendInvites
       }
     );
     res.status(201).json(result);

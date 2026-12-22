@@ -98,8 +98,8 @@ export class MigrationService {
 
     const ledgerWs = xlsx.utils.aoa_to_sheet([
       ['project_name', 'stand_number', 'purchaser_email', 'entry_type', 'amount', 'effective_date', 'description', 'is_verified', 'reference_number'],
-      ['Sunset Estate', 'A-101', 'john@example.com', 'FEE', 12000, '2025-11-01', 'Opening contract balance', 'TRUE', 'OPEN-001'],
-      ['Sunset Estate', 'A-101', 'john@example.com', 'PAYMENT', 500, '2025-12-05', 'Deposit paid', 'TRUE', 'RCPT-1001']
+      ['Sunset Estate', 'A-101', 'john@example.com', 'PAYMENT', 1500, '2025-11-01', 'Deposit paid', 'TRUE', 'RCPT-1000'],
+      ['Sunset Estate', 'A-101', 'john@example.com', 'PAYMENT', 1000, '2025-12-05', 'December instalment', 'TRUE', 'RCPT-1001']
     ]);
 
     xlsx.utils.book_append_sheet(wb, standsSheet, 'stands');
@@ -789,21 +789,23 @@ export class MigrationService {
       // Invites go out AFTER the import is recorded as SUCCESS: an email
       // failure must never mark good data as FAILED, and one bad address
       // must not block the rest.
-      for (const email of uniqueInviteEmails) {
-        const buyer = buyerByEmail.get(email);
-        if (!buyer) continue;
-        try {
-          const link = await this.createInvitationForUser(buyer.id, email, baseUrl);
-          invitationLinks.push(link);
-        } catch (inviteError: any) {
-          console.error(`Invite failed for ${email}:`, inviteError?.message || inviteError);
-          invitationLinks.push({
-            buyer_id: buyer.id,
-            email,
-            supabase_user_id: null,
-            invite_sent: false,
-            error: inviteError?.message || 'Invitation failed'
-          });
+      if (options?.sendInvites !== false) {
+        for (const email of uniqueInviteEmails) {
+          const buyer = buyerByEmail.get(email);
+          if (!buyer) continue;
+          try {
+            const link = await this.createInvitationForUser(buyer.id, email, baseUrl);
+            invitationLinks.push(link);
+          } catch (inviteError: any) {
+            console.error(`Invite failed for ${email}:`, inviteError?.message || inviteError);
+            invitationLinks.push({
+              buyer_id: buyer.id,
+              email,
+              supabase_user_id: null,
+              invite_sent: false,
+              error: inviteError?.message || 'Invitation failed'
+            });
+          }
         }
       }
 
