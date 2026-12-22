@@ -134,8 +134,12 @@ export class ReportService {
     } else if (type === 'project-summary') {
        title = 'Project Performance Summary';
        headers = ['Financial Metric', 'Value'];
-       const totalStands = await prisma.stands.count({ where: { project_id: projectId } });
-       const soldStands = await prisma.stands.count({ where: { project_id: projectId, status: 'SOLD' } });
+       const [totalStands, allocatedStands, soldStands, availableStands] = await Promise.all([
+          prisma.stands.count({ where: { project_id: projectId } }),
+          prisma.stands.count({ where: { project_id: projectId, status: 'ALLOCATED' } }),
+          prisma.stands.count({ where: { project_id: projectId, status: 'SOLD' } }),
+          prisma.stands.count({ where: { project_id: projectId, status: 'AVAILABLE' } }),
+       ]);
        const [collectedAgg, reversedAgg] = await Promise.all([
           prisma.ledger_entries.aggregate({
             where: { buyer: { stand: { project_id: projectId } }, entry_type: 'PAYMENT', is_verified: true },
@@ -148,7 +152,9 @@ export class ReportService {
        ]);
        const netInflow = Number(collectedAgg._sum.amount || 0) - Number(reversedAgg._sum.amount || 0);
        rows.push(['Total Portfolio Units', totalStands.toString()]);
+       rows.push(['Allocated Stands', allocatedStands.toString()]);
        rows.push(['Portfolio Absorption (Sold)', soldStands.toString()]);
+       rows.push(['Available Stands', availableStands.toString()]);
        rows.push(['Total Cash Inflow', netInflow.toFixed(2)]);
     } else if (type === 'stand-registry') {
        title = 'Stand Allocation Registry';
@@ -261,7 +267,7 @@ export class ReportService {
              is_verified: true,
              effective_date: { gte: startDate, lte: endDate }
           },
-          include: { buyer: true },
+          include: { buyer: { include: { stand: { select: { stand_number: true } } } } },
           orderBy: { effective_date: 'desc' }
        });
        for (const e of entries) {
@@ -270,7 +276,7 @@ export class ReportService {
              `${e.buyer.first_name} ${e.buyer.last_name}`,
              Number(e.amount).toString(),
              e.allocation_type || 'STAND',
-             e.allocation_target_id || 'N/A'
+             e.allocation_target_id || e.buyer.stand?.stand_number || 'N/A'
           ]);
        }
     } else {
